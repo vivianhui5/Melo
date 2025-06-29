@@ -1,0 +1,25 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /reviews/{reviewId} {
+      allow read: if true;  // Allow anyone to read reviews
+      allow write: if true; // Allow anyone to write reviews for now
+    }
+
+    match /friends/{friendshipId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if request.auth != null && resource.data.recipientId == request.auth.uid;
+      allow write: if request.auth != null;
+    }
+
+    match /users/{userId} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+} 
