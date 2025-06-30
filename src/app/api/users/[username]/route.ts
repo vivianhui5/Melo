@@ -8,6 +8,8 @@ export async function GET(
 ) {
   try {
     const { username } = await params;
+    const { searchParams } = new URL(request.url);
+    const includeTokens = searchParams.get('includeTokens') === 'true';
 
     if (!username) {
       return NextResponse.json({ error: 'Username is required' }, { status: 400 });
@@ -23,11 +25,19 @@ export async function GET(
 
     const userData = userDoc.data();
     
-    // Remove sensitive data
-    delete userData.spotifyAccessToken;
-    delete userData.spotifyRefreshToken;
+    // Determine if Spotify is connected based on available data
+    const isSpotifyConnected = !!(userData.spotifyId && (userData.spotifyAccessToken || userData.spotifyRefreshToken));
+    
+    // Add the isSpotifyConnected field
+    userData.isSpotifyConnected = isSpotifyConnected;
+    
+    // Remove sensitive data unless specifically requested
+    if (!includeTokens) {
+      delete userData.spotifyAccessToken;
+      delete userData.spotifyRefreshToken;
+    }
 
-    // Return user data (excluding sensitive tokens for security)
+    // Return user data
     return NextResponse.json(userData);
   } catch (error) {
     console.error('Error fetching user:', error);

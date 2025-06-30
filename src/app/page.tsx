@@ -5,16 +5,18 @@ import { PlayIcon } from '@heroicons/react/24/solid';
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useDebounce } from 'use-debounce';
 import SongModal from '@/components/SongModal';
+import CoverCard from '@/components/CoverCard';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import ReviewCard from '@/components/ReviewCard';
-import { Review } from '@/types';
+import { Review, Cover } from '@/types';
 
 interface User {
   username: string;
   phoneNumber: string;
   createdAt: string;
   spotifyId?: string;
+  spotifyAccessToken?: string;
 }
 
 interface SpotifyTrack {
@@ -74,12 +76,21 @@ export default function Home() {
   const [onRepeatTracks, setOnRepeatTracks] = useState<PersonalizedTrack[]>([]);
   const [isLoadingSpotify, setIsLoadingSpotify] = useState(false);
   const [spotifyError, setSpotifyError] = useState<string | null>(null);
+  const [covers, setCovers] = useState<Cover[]>([]);
 
   useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
+    const initializeUser = async () => {
+      const userStr = localStorage.getItem('user');
+      if (userStr) {
+        const userData = JSON.parse(userStr);
+        setUser(userData);
+        
+        // Refresh user data to get latest Spotify token
+        await refreshUserData(userData.username);
+      }
+    };
+
+    initializeUser();
 
     // Get Spotify access token
     const getSpotifyToken = async () => {
@@ -106,30 +117,67 @@ export default function Home() {
     getSpotifyToken();
   }, []);
 
+  // Refresh user data to get latest Spotify token
+  const refreshUserData = async (username: string) => {
+    try {
+      console.log('Refreshing user data for:', username);
+      const response = await fetch(`/api/users/${username}?includeTokens=true`);
+      if (response.ok) {
+        const latestUserData = await response.json();
+        console.log('Updated user data:', {
+          username: latestUserData.username,
+          hasSpotifyToken: !!latestUserData.spotifyAccessToken,
+          spotifyId: latestUserData.spotifyId
+        });
+        setUser(latestUserData);
+        localStorage.setItem('user', JSON.stringify(latestUserData));
+      } else {
+        console.error('Failed to refresh user data:', response.status);
+      }
+    } catch (error) {
+      console.error('Error refreshing user data:', error);
+    }
+  };
+
   // Fetch personalized Spotify recommendations
   useEffect(() => {
     const fetchSpotifyRecommendations = async () => {
       if (!user || activeTab !== 'for you' || !user.spotifyId) return;
 
+      console.log('🎵 Starting Spotify recommendations fetch for user:', user.username);
       setIsLoadingSpotify(true);
       setSpotifyError(null);
 
       try {
         // Fetch new music recommendations
+        console.log('📱 Fetching new releases...');
         const newMusicResponse = await fetch(`/api/spotify/new-releases?username=${user.username}`);
+        console.log('📱 New releases response status:', newMusicResponse.status);
+        
         if (newMusicResponse.ok) {
           const newMusicData = await newMusicResponse.json();
+          console.log('📱 New releases data:', newMusicData);
           setNewMusicTracks(newMusicData.tracks || []);
+        } else {
+          const errorData = await newMusicResponse.json();
+          console.error('❌ New releases error:', errorData);
         }
 
         // Fetch top tracks (on repeat)
+        console.log('📱 Fetching top tracks...');
         const topTracksResponse = await fetch(`/api/spotify/top-tracks?username=${user.username}`);
+        console.log('📱 Top tracks response status:', topTracksResponse.status);
+        
         if (topTracksResponse.ok) {
           const topTracksData = await topTracksResponse.json();
+          console.log('📱 Top tracks data:', topTracksData);
           setOnRepeatTracks(topTracksData.tracks || []);
+        } else {
+          const errorData = await topTracksResponse.json();
+          console.error('❌ Top tracks error:', errorData);
         }
       } catch (error) {
-        console.error('Error fetching Spotify recommendations:', error);
+        console.error('❌ Error fetching Spotify recommendations:', error);
         setSpotifyError('Failed to load personalized recommendations');
       } finally {
         setIsLoadingSpotify(false);
@@ -326,6 +374,29 @@ export default function Home() {
     },
   ];
 
+  // Fetch covers for the "for you" tab
+  useEffect(() => {
+    const fetchCovers = async () => {
+      if (activeTab !== 'for you') return;
+
+      try {
+        const response = await fetch('/api/covers');
+        if (response.ok) {
+          const coversData = await response.json();
+          // Sort by creation date (newest first) and limit to 6
+          const sortedCovers = coversData
+            .sort((a: Cover, b: Cover) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, 6);
+          setCovers(sortedCovers);
+        }
+      } catch (error) {
+        console.error('Error fetching covers:', error);
+      }
+    };
+
+    fetchCovers();
+  }, [activeTab]);
+
   if (!user) {
     return (
       <div className="min-h-screen bg-zinc-900 text-zinc-300 pt-24 pb-16">
@@ -341,7 +412,7 @@ export default function Home() {
       {/* Main Content */}
       <div className="max-w-6xl mx-auto px-4 py-16">
         {user && (
-          <div className="mb-24">
+          <div className="mb-8">
             <div className="max-w-6xl mx-auto">
               <div className="flex items-center justify-between mb-6">
                 <button
@@ -469,6 +540,7 @@ export default function Home() {
           </button>
         </div>
 
+        
         {activeTab === 'for you' && (
           <>
             {!user.spotifyId ? (
@@ -539,12 +611,12 @@ export default function Home() {
               </div>
             ) : (
               <div className="space-y-12">
-                {/* New Music Section */}
-                {newMusicTracks.length > 0 && (
-                  <div>
-                    <h2 className="text-sm font-light mb-6 tracking-wide text-zinc-500">
-                      new music from artists you follow
-                    </h2>
+                {/* New Music Section - Always show, like "on repeat" */}
+                <div>
+                  <h2 className="text-sm font-light mb-6 tracking-wide text-zinc-500">
+                    new releases
+                  </h2>
+                  {newMusicTracks.length > 0 ? (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                       {newMusicTracks.slice(0, 6).map((track) => (
                         <button
@@ -572,21 +644,30 @@ export default function Home() {
                         </button>
                       ))}
                     </div>
-                  </div>
-                )}
-
-                {/* Show message if no new music but user is connected */}
-                {user.spotifyId && newMusicTracks.length === 0 && !isLoadingSpotify && (
-                  <div className="text-center py-8">
-                    <h2 className="text-sm font-light mb-4 tracking-wide text-zinc-500">
-                      new music from artists you follow
-                    </h2>
-                    <p className="text-zinc-600 mb-4">No new releases from your followed artists in the last 3 months.</p>
-                    <p className="text-zinc-700 text-sm">
-                      Follow more artists on Spotify to see their latest releases here.
-                    </p>
-                  </div>
-                )}
+                  ) : !isLoadingSpotify ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <div className="p-6 bg-black/10 rounded-lg border border-white/5">
+                        <p className="text-zinc-600 text-sm">Unable to load new releases at the moment.</p>
+                        <p className="text-zinc-700 text-xs mt-1">Try refreshing the page or check back later.</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {[...Array(6)].map((_, i) => (
+                        <div key={i} className="bg-black/10 rounded-lg p-4 animate-pulse">
+                          <div className="flex items-start space-x-4">
+                            <div className="w-20 h-20 bg-zinc-700 rounded flex-shrink-0"></div>
+                            <div className="flex-grow space-y-2">
+                              <div className="h-4 bg-zinc-700 rounded w-3/4"></div>
+                              <div className="h-3 bg-zinc-700 rounded w-1/2"></div>
+                              <div className="h-3 bg-zinc-700 rounded w-2/3"></div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 {/* On Repeat Section */}
                 {onRepeatTracks.length > 0 && (
@@ -631,8 +712,9 @@ export default function Home() {
                   </div>
                 )}
 
+               
                 {/* Fallback if no Spotify data */}
-                {newMusicTracks.length === 0 && onRepeatTracks.length === 0 && (
+                {newMusicTracks.length === 0 && onRepeatTracks.length === 0 && covers.length === 0 && !isLoadingSpotify && (
                   <div>
                     <h2 className="text-sm font-light mb-8 tracking-wide text-zinc-500">
                       songs we think you{"'"}ll want to review

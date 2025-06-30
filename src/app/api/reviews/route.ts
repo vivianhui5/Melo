@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { collection, addDoc, serverTimestamp, query, where, getDocs } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, where, getDocs, orderBy, doc, deleteDoc, updateDoc, getDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
 export async function GET(request: Request) {
@@ -7,13 +7,6 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const username = searchParams.get('username');
     const trackId = searchParams.get('trackId');
-
-    if (!username && !trackId) {
-      return NextResponse.json(
-        { error: 'Either username or trackId is required' },
-        { status: 400 }
-      );
-    }
 
     const reviewsRef = collection(db, 'reviews');
     let q;
@@ -23,10 +16,15 @@ export async function GET(request: Request) {
         reviewsRef,
         where('username', '==', username)
       );
-    } else {
+    } else if (trackId) {
       q = query(
         reviewsRef,
         where('trackId', '==', trackId)
+      );
+    } else {
+      q = query(
+        reviewsRef,
+        orderBy('createdAt', 'desc')
       );
     }
 
@@ -39,6 +37,10 @@ export async function GET(request: Request) {
         createdAt: data.createdAt?.toDate?.().toISOString() || new Date().toISOString()
       };
     });
+
+    if (username || trackId) {
+      reviews.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    }
 
     return NextResponse.json(reviews);
   } catch (error: any) {
@@ -69,5 +71,75 @@ export async function POST(request: Request) {
       { error: 'Failed to add review', details: error?.message || 'Unknown error' },
       { status: 500 }
     );
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get('id');
+    const username = searchParams.get('username');
+
+    if (!id || !username) {
+      return NextResponse.json({ error: 'Missing review ID or username' }, { status: 400 });
+    }
+
+    // Get review data first to check ownership
+    const reviewDoc = await getDoc(doc(db, 'reviews', id));
+    if (!reviewDoc.exists()) {
+      return NextResponse.json({ error: 'Review not found' }, { status: 404 });
+    }
+
+    const reviewData = reviewDoc.data();
+    
+    // Check if user owns this review
+    if (reviewData.username !== username) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    }
+
+    // Delete the review
+    await deleteDoc(doc(db, 'reviews', id));
+
+    return NextResponse.json({ message: 'Review deleted successfully' });
+  } catch (error) {
+    console.error('Error deleting review:', error);
+    return NextResponse.json({ error: 'Failed to delete review' }, { status: 500 });
+  }
+}
+
+export async function PUT(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get('id');
+    const body = await request.json();
+    const { username, rating, comment } = body;
+
+    if (!id || !username) {
+      return NextResponse.json({ error: 'Missing review ID or username' }, { status: 400 });
+    }
+
+    // Get review data first to check ownership
+    const reviewDoc = await getDoc(doc(db, 'reviews', id));
+    if (!reviewDoc.exists()) {
+      return NextResponse.json({ error: 'Review not found' }, { status: 404 });
+    }
+
+    const reviewData = reviewDoc.data();
+    
+    // Check if user owns this review
+    if (reviewData.username !== username) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    }
+
+    // Update the review
+    await updateDoc(doc(db, 'reviews', id), {
+      rating: rating,
+      comment: comment || ''
+    });
+
+    return NextResponse.json({ message: 'Review updated successfully' });
+  } catch (error) {
+    console.error('Error updating review:', error);
+    return NextResponse.json({ error: 'Failed to update review' }, { status: 500 });
   }
 } 

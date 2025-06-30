@@ -21,14 +21,14 @@ const db = getFirestore(app);
 // Initialize Storage
 const storage = getStorage(app);
 
-// Enable offline persistence
+// CRITICAL FIX: Limit Firebase cache to prevent memory explosion
 if (typeof window !== 'undefined') {
-  enableIndexedDbPersistence(db).catch((err: { code: string }) => {
+  enableIndexedDbPersistence(db, {
+    cacheSizeBytes: 40 * 1024 * 1024, // Limit to 40MB
+  }).catch((err: { code: string }) => {
     if (err.code === 'failed-precondition') {
-      // Multiple tabs open, persistence can only be enabled in one tab at a time.
-      console.log('Persistence failed');
+      console.log('Persistence failed - multiple tabs');
     } else if (err.code === 'unimplemented') {
-      // The current browser doesn't support persistence
       console.log('Persistence not supported');
     }
   });

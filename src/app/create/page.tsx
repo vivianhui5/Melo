@@ -88,8 +88,7 @@ export default function CreatePage() {
   
   // Audio playback state
   const [audioClip, setAudioClip] = useState<AudioClip>({ startTime: 0, endTime: 15, duration: 15 });
-  const [isDraggingClip, setIsDraggingClip] = useState(false);
-  const [dragType, setDragType] = useState<'start' | 'end' | 'move' | null>(null);
+  const [isDraggingNeedle, setIsDraggingNeedle] = useState(false);
 
   // Spotify Player
   const {
@@ -98,7 +97,8 @@ export default function CreatePage() {
     position,
     playTrack,
     pauseTrack,
-    seekToPosition
+    seekToPosition,
+    connectionError
   } = useSpotifyPlayer({
     accessToken: user?.spotifyAccessToken || null
   });
@@ -124,6 +124,37 @@ export default function CreatePage() {
       localStorage.removeItem('preselectedTrack');
     }
   }, [router]);
+
+  // Refresh user data to get latest Spotify token
+  const refreshUserData = async () => {
+    const userStr = localStorage.getItem('user');
+    if (!userStr) return;
+    
+    const userData = JSON.parse(userStr);
+    try {
+      const response = await fetch(`/api/users/${userData.username}?includeTokens=true`);
+      if (response.ok) {
+        const latestUserData = await response.json();
+        setUser(latestUserData);
+        localStorage.setItem('user', JSON.stringify(latestUserData));
+        console.log('User data refreshed:', {
+          hasSpotifyToken: !!latestUserData.spotifyAccessToken,
+          spotifyId: latestUserData.spotifyId
+        });
+      } else {
+        console.error('Failed to refresh user data:', response.status);
+      }
+    } catch (error) {
+      console.error('Error refreshing user data:', error);
+    }
+  };
+
+  // Refresh user data when component mounts and when step changes to cover
+  useEffect(() => {
+    if (createType === 'cover') {
+      refreshUserData();
+    }
+  }, [createType]);
 
   // Initialize audio clip when track is selected
   useEffect(() => {
@@ -262,67 +293,76 @@ export default function CreatePage() {
     }
   }, [isPlaying, position, audioClip.endTime, pauseTrack]);
 
-  const handleTimelineClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!selectedTrack) return;
+  const handleTimelineClick = async (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!selectedTrack || isDraggingNeedle) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
     const percentage = clickX / rect.width;
-    const durationSeconds = selectedTrack.duration_ms / 1000;
-    const newTime = percentage * durationSeconds;
     
-    seekToPosition(newTime * 1000);
+    // Use correct duration based on source
+    const maxDurationSeconds = selectedTrack.preview_url ? 30 : (selectedTrack.duration_ms / 1000);
+    
+    // Calculate center time from click position
+    const centerTime = percentage * maxDurationSeconds;
+    
+    // Calculate start time (center - 7.5s), ensuring we don't go out of bounds
+    const clipDuration = 15;
+    const halfClip = clipDuration / 2;
+    const maxStart = maxDurationSeconds - clipDuration;
+    const newStart = Math.max(0, Math.min(maxStart, centerTime - halfClip));
+    
+    setAudioClip({
+      startTime: newStart,
+      endTime: newStart + clipDuration,
+      duration: clipDuration
+    });
+
+    // Auto-play from the new position
+    if (selectedTrack && user?.spotifyAccessToken && !selectedTrack.preview_url) {
+      try {
+        console.log('Timeline clicked, starting playback at:', newStart);
+        await playTrack(selectedTrack.uri, newStart * 1000);
+      } catch (error) {
+        console.error('Error starting playback from timeline click:', error);
+      }
+    }
   };
 
   const handleClipDragStart = (e: React.MouseEvent, type: 'start' | 'end' | 'move') => {
     e.preventDefault();
-    setIsDraggingClip(true);
-    setDragType(type);
+    e.stopPropagation();
+    setIsDraggingNeedle(true);
   };
 
   const handleClipDragMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isDraggingClip || !dragType || !selectedTrack) return;
+    if (!isDraggingNeedle) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
     const percentage = Math.max(0, Math.min(1, clickX / rect.width));
     
-    // Use 30 seconds for preview, full duration for Web Playback SDK
+    // Use correct duration based on source
     const maxDurationSeconds = selectedTrack.preview_url ? 30 : (selectedTrack.duration_ms / 1000);
-    const newTime = percentage * maxDurationSeconds;
-
-    if (dragType === 'start') {
-      const maxStart = Math.min(audioClip.endTime - 1, maxDurationSeconds - 1);
-      const newStart = Math.max(0, Math.min(maxStart, newTime));
-      setAudioClip(prev => ({
-        ...prev,
-        startTime: newStart,
-        duration: prev.endTime - newStart
-      }));
-    } else if (dragType === 'end') {
-      const minEnd = Math.max(audioClip.startTime + 1, 1);
-      const maxEnd = Math.min(audioClip.startTime + 15, maxDurationSeconds);
-      const newEnd = Math.max(minEnd, Math.min(maxEnd, newTime));
-      setAudioClip(prev => ({
-        ...prev,
-        endTime: newEnd,
-        duration: newEnd - prev.startTime
-      }));
-    } else if (dragType === 'move') {
-      const clipDuration = audioClip.duration;
+    
+    // Calculate the position where the CENTER of the 15s block should be
+    const centerTime = percentage * maxDurationSeconds;
+    
+    // Calculate start time (center - 7.5s), ensuring we don't go out of bounds
+    const clipDuration = 15;
+    const halfClip = clipDuration / 2;
       const maxStart = maxDurationSeconds - clipDuration;
-      const newStart = Math.max(0, Math.min(maxStart, newTime - clipDuration / 2));
+    const newStart = Math.max(0, Math.min(maxStart, centerTime - halfClip));
+    
       setAudioClip({
         startTime: newStart,
         endTime: newStart + clipDuration,
         duration: clipDuration
       });
-    }
   };
 
-  const handleClipDragEnd = () => {
-    setIsDraggingClip(false);
-    setDragType(null);
+  const handleClipDragEnd = async () => {
+    setIsDraggingNeedle(false);
   };
 
   const formatTime = (seconds: number) => {
@@ -349,9 +389,22 @@ export default function CreatePage() {
 
       setSelectedFile(file);
       
+      // CRITICAL FIX: Revoke previous URL before creating new one
+      if (previewUrl) {
+        console.log('Revoking previous object URL:', previewUrl);
+        URL.revokeObjectURL(previewUrl);
+      }
+      
       // Create preview URL and reset crop state
       const url = URL.createObjectURL(file);
+      console.log('Created new object URL:', url);
       setPreviewUrl(url);
+      
+      // CRITICAL FIX: Clean up previous image object
+      if (imageRef.current) {
+        imageRef.current.src = '';
+        imageRef.current.onload = null;
+      }
       
       // Load image to get natural dimensions and set up crop area
       const img = new Image();
@@ -385,15 +438,30 @@ export default function CreatePage() {
           width: cropSize,
           height: cropSize
         });
+
+        // CRITICAL FIX: Clean up image object after use
+        img.onload = null;
+        img.src = '';
       };
       img.src = url;
     }
   };
 
-  // Clean up preview URL
+  // CRITICAL FIX: Enhanced cleanup - revoke URL when component unmounts
   useEffect(() => {
     return () => {
       if (previewUrl) {
+        console.log('Component unmounting, revoking object URL:', previewUrl);
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, []); // Empty dependency array - runs only on unmount
+
+  // CRITICAL FIX: Enhanced cleanup - revoke URL when previewUrl changes
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        console.log('PreviewUrl changing, scheduling cleanup for:', previewUrl);
         URL.revokeObjectURL(previewUrl);
       }
     };
@@ -528,7 +596,13 @@ export default function CreatePage() {
         0, 0, sourceWidth, sourceHeight
       );
 
-      canvas.toBlob(resolve, 'image/jpeg', 0.9);
+      canvas.toBlob((blob) => {
+        // CRITICAL FIX: Clear canvas after use
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        canvas.width = 0;
+        canvas.height = 0;
+        resolve(blob);
+      }, 'image/jpeg', 0.9);
     });
   };
 
@@ -624,6 +698,12 @@ export default function CreatePage() {
         throw new Error('Failed to submit cover');
       }
 
+      // CRITICAL FIX: Clean up object URL after successful submission
+      if (previewUrl) {
+        console.log('Cover submitted, revoking object URL:', previewUrl);
+        URL.revokeObjectURL(previewUrl);
+      }
+
       // Reset form and navigate
       resetForm();
       router.push('/profile');
@@ -636,19 +716,31 @@ export default function CreatePage() {
   };
 
   const resetForm = () => {
+    // Clean up object URL before resetting
+    if (previewUrl) {
+      console.log('Resetting form, revoking object URL:', previewUrl);
+      URL.revokeObjectURL(previewUrl);
+    }
+
+    setCurrentStep('choose');
+    setCreateType(null);
     setSelectedTrack(null);
     setRating(0);
     setComment('');
+    setExistingReview(null);
+    setIsEditing(false);
     setSelectedFile(null);
     setPreviewUrl(null);
     setCoverDescription('');
-    setSearchQuery('');
-    setExistingReview(null);
-    setIsEditing(false);
-    setCurrentStep('choose');
-    setCreateType(null);
+    setImageNaturalSize({ width: 0, height: 0 });
+    setImageDisplaySize({ width: 0, height: 0 });
     setCropArea({ x: 0, y: 0, width: 0, height: 0 });
     setAudioClip({ startTime: 0, endTime: 15, duration: 15 });
+    
+    // Reset file input
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleChooseType = (type: 'review' | 'cover') => {
@@ -659,7 +751,7 @@ export default function CreatePage() {
 
   const handleSelectTrack = (track: SpotifyTrack) => {
     setSelectedTrack(track);
-    setCurrentStep(createType === 'review' ? 'review' : 'cover');
+    setCurrentStep(createType!);
     setShowSearch(false);
   };
 
@@ -709,6 +801,98 @@ export default function CreatePage() {
     });
   };
 
+  // New record player functions
+  const getTotalDuration = () => {
+    return selectedTrack?.preview_url ? 30 : (selectedTrack?.duration_ms ? selectedTrack.duration_ms / 1000 : 180);
+  };
+
+  const angleToTime = (angle: number) => {
+    const totalDuration = getTotalDuration();
+    // Convert angle (0-360) to time (0-totalDuration)
+    const normalizedAngle = ((angle % 360) + 360) % 360; // Ensure positive
+    return (normalizedAngle / 360) * totalDuration;
+  };
+
+  const timeToAngle = (time: number) => {
+    const totalDuration = getTotalDuration();
+    return (time / totalDuration) * 360;
+  };
+
+  const handleRecordClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const centerX = rect.width / 2;
+    const centerY = rect.height / 2;
+    const x = e.clientX - rect.left - centerX;
+    const y = e.clientY - rect.top - centerY;
+    
+    // Calculate angle from center
+    let angle = Math.atan2(y, x) * (180 / Math.PI);
+    angle = (angle + 360) % 360; // Normalize to 0-360
+    
+    // Convert angle to time
+    const clickTime = angleToTime(angle);
+    
+    // Set 15-second clip centered on click
+    const totalDuration = getTotalDuration();
+    const startTime = Math.max(0, clickTime - 7.5);
+    const endTime = Math.min(totalDuration, startTime + 15);
+    
+    setAudioClip({
+      startTime,
+      endTime,
+      duration: 15
+    });
+
+    // Start playback at the new position
+    if (user?.spotifyAccessToken && selectedTrack && !selectedTrack.preview_url) {
+      playTrack(selectedTrack.uri, startTime * 1000);
+    }
+  };
+
+  const handleNeedleDrag = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isDraggingNeedle) return;
+    
+    e.preventDefault();
+    e.stopPropagation();
+    
+    const rect = e.currentTarget.getBoundingClientRect();
+    const centerX = rect.width / 2;
+    const centerY = rect.height / 2;
+    const x = e.clientX - rect.left - centerX;
+    const y = e.clientY - rect.top - centerY;
+    
+    let angle = Math.atan2(y, x) * (180 / Math.PI);
+    angle = (angle + 360) % 360;
+    
+    const clickTime = angleToTime(angle);
+    const totalDuration = getTotalDuration();
+    const startTime = Math.max(0, clickTime - 7.5);
+    const endTime = Math.min(totalDuration, startTime + 15);
+    
+    setAudioClip({
+      startTime,
+      endTime,
+      duration: 15
+    });
+
+    // Start playback at the new position when dragging
+    if (user?.spotifyAccessToken && selectedTrack && !selectedTrack.preview_url) {
+      seekToPosition(startTime * 1000);
+    }
+  };
+
+  // Add global mouse event handling for needle dragging
+  const handleGlobalMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isDraggingNeedle) return;
+    handleNeedleDrag(e);
+  };
+
+  const handleGlobalMouseUp = () => {
+    if (isDraggingNeedle) {
+      setIsDraggingNeedle(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-black text-white pt-16 pb-20">
       <div className="max-w-md mx-auto px-4">
@@ -725,17 +909,50 @@ export default function CreatePage() {
 
         {/* Choose what to create */}
         {currentStep === 'choose' && (
-          <div className="pt-12">
-            <div className="flex space-x-6 mb-8">
+          <div className="relative flex items-center justify-center min-h-[calc(100vh-200px)] overflow-hidden">
+            {/* Spinning vinyl background */}
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div 
+                className="w-96 h-96 rounded-full bg-zinc-900 border border-zinc-800"
+                style={{
+                  animation: 'spin 8s linear infinite'
+                }}
+              >
+                {/* Vinyl grooves */}
+                <div className="absolute inset-4 rounded-full border border-zinc-800"></div>
+                <div className="absolute inset-8 rounded-full border border-zinc-800"></div>
+                <div className="absolute inset-12 rounded-full border border-zinc-800"></div>
+                <div className="absolute inset-16 rounded-full border border-zinc-800"></div>
+                <div className="absolute inset-20 rounded-full border border-zinc-800"></div>
+                
+                {/* Center label */}
+                <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-24 h-24 bg-zinc-800 rounded-full border-2 border-zinc-700 flex items-center justify-center">
+                  <div className="w-2 h-2 bg-zinc-600 rounded-full"></div>
+                </div>
+              </div>
+              
+              {/* Needle/Tonearm - stationary */}
+              <div className="absolute top-1/2 right-1/2 transform translate-x-24 -translate-y-32 origin-bottom-right">
+                {/* Needle arm */}
+                <div className="w-32 h-1 bg-zinc-700 rounded-full transform rotate-45 shadow-lg"></div>
+                {/* Needle tip */}
+                <div className="absolute -bottom-1 -right-1 w-3 h-3 bg-zinc-600 rounded-full"></div>
+                {/* Base/pivot */}
+                <div className="absolute -top-2 left-0 w-4 h-4 bg-zinc-600 rounded-full border-2 border-zinc-500"></div>
+              </div>
+            </div>
+            
+            {/* Buttons positioned over the vinyl */}
+            <div className="relative z-10 flex space-x-12">
               <button
                 onClick={() => handleChooseType('review')}
-                className="text-lg font-light tracking-wide transition-all duration-300 text-zinc-500 hover:text-white"
+                className="text-2xl font-light tracking-wide transition-all duration-300 text-zinc-400 hover:text-white backdrop-blur-sm"
               >
                 review
               </button>
               <button
                 onClick={() => handleChooseType('cover')}
-                className="text-lg font-light tracking-wide transition-all duration-300 text-zinc-500 hover:text-white"
+                className="text-2xl font-light tracking-wide transition-all duration-300 text-zinc-400 hover:text-white backdrop-blur-sm"
               >
                 cover
               </button>
@@ -845,200 +1062,120 @@ export default function CreatePage() {
               </div>
             </div>
 
-            {/* Spotify connection check */}
             {!user?.spotifyAccessToken ? (
-              <div className="p-4 bg-zinc-900 rounded-xl">
-                <p className="text-sm text-zinc-400 mb-3">Connect Spotify to select audio clips</p>
-                <a
-                  href="/profile"
-                  className="inline-block px-4 py-2 bg-green-500/20 hover:bg-green-500/30 border border-green-500/30 rounded-lg text-green-400 transition-colors text-sm"
-                >
-                  Connect Spotify
-                </a>
-              </div>
-            ) : (
-              /* Audio player with clip selector */
-              <div className="space-y-4">
-                <div className="p-4 bg-zinc-950 rounded-xl">
-                  <h3 className="text-sm font-medium text-white mb-3">Select Audio Clip</h3>
-                  
-                  {/* Always show preview player as fallback */}
-                  {selectedTrack?.preview_url ? (
-                    <div className="space-y-3">
-                      <p className="text-xs text-zinc-500">Using 30-second preview</p>
-                      
-                      {/* HTML5 Audio Player */}
-                      <audio
-                        controls
-                        src={selectedTrack.preview_url}
-                        className="w-full"
-                        onLoadedMetadata={(e) => {
-                          const audio = e.target as HTMLAudioElement;
-                          const duration = Math.min(30, audio.duration);
-                          setAudioClip({
-                            startTime: 0,
-                            endTime: Math.min(15, duration),
-                            duration: Math.min(15, duration)
-                          });
-                        }}
-                      />
-                      
-                      {/* Timeline with clip selector for preview */}
-                      <div className="space-y-2">
-                        <div
-                          className="relative h-3 bg-zinc-800 rounded-full cursor-pointer"
-                          onMouseMove={handleClipDragMove}
-                          onMouseUp={handleClipDragEnd}
-                          onMouseLeave={handleClipDragEnd}
-                        >
-                          {/* Full timeline (30 seconds max) */}
-                          <div className="absolute inset-0 bg-zinc-700 rounded-full" />
-                          
-                          {/* Selected clip area */}
-                          <div
-                            className="absolute top-0 h-3 bg-green-500 rounded-full cursor-move"
-                            style={{
-                              left: `${(audioClip.startTime / 30) * 100}%`,
-                              width: `${(audioClip.duration / 30) * 100}%`
-                            }}
-                            onMouseDown={(e) => handleClipDragStart(e, 'move')}
-                          />
-                          
-                          {/* Start handle */}
-                          <div
-                            className="absolute top-0 w-4 h-3 bg-green-400 rounded-l-full cursor-ew-resize"
-                            style={{ left: `${(audioClip.startTime / 30) * 100}%` }}
-                            onMouseDown={(e) => handleClipDragStart(e, 'start')}
-                          />
-                          
-                          {/* End handle */}
-                          <div
-                            className="absolute top-0 w-4 h-3 bg-green-400 rounded-r-full cursor-ew-resize"
-                            style={{ left: `${(audioClip.endTime / 30) * 100 - 1.5}%` }}
-                            onMouseDown={(e) => handleClipDragStart(e, 'end')}
-                          />
-                        </div>
-                        
-                        {/* Time display */}
-                        <div className="flex justify-between text-xs text-zinc-500">
-                          <span>{formatTime(audioClip.startTime)}</span>
-                          <span>{audioClip.duration.toFixed(1)}s selected</span>
-                          <span>{formatTime(audioClip.endTime)}</span>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    /* Web Playback SDK player (Premium) with better error handling */
-                    <div className="space-y-3">
-                      {/* Player status */}
-                      <div className="mb-4">
-                        {!isPlayerReady ? (
-                          <div className="flex items-center space-x-2 text-yellow-500 text-sm">
-                            <div className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse"></div>
-                            <span>Connecting to Spotify...</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center space-x-2 text-green-500 text-sm">
-                            <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                            <span>Spotify connected</span>
-                          </div>
-                        )}
-                        
-                        {/* Debug info */}
-                        <div className="mt-2 text-xs text-zinc-600 space-y-1">
-                          <div>Token: {user?.spotifyAccessToken ? 'Available' : 'Missing'}</div>
-                          <div>Player Ready: {isPlayerReady ? 'Yes' : 'No'}</div>
-                          <div>Currently Playing: {isPlaying ? 'Yes' : 'No'}</div>
-                          <div>Position: {Math.floor(position / 1000)}s</div>
-                        </div>
-                      </div>
-
-                      {/* Play/pause button */}
-                      <div className="flex items-center justify-center">
-                        <button
-                          onClick={handlePlayPause}
-                          disabled={!isPlayerReady}
-                          className="p-3 bg-white text-black rounded-full hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                          aria-label={isPlaying ? 'Pause' : 'Play'}
-                        >
-                          {isPlaying ? (
-                            <PauseIcon className="w-5 h-5" />
-                          ) : (
-                            <PlayIcon className="w-5 h-5" />
-                          )}
-                        </button>
-                      </div>
-
-                      {/* Timeline with clip selector */}
-                      {selectedTrack && (
-                        <div className="space-y-2">
-                          <div
-                            className="relative h-3 bg-zinc-800 rounded-full cursor-pointer"
-                            onClick={handleTimelineClick}
-                            onMouseMove={handleClipDragMove}
-                            onMouseUp={handleClipDragEnd}
-                            onMouseLeave={handleClipDragEnd}
-                          >
-                            {/* Full timeline */}
-                            <div className="absolute inset-0 bg-zinc-700 rounded-full" />
-                            
-                            {/* Current time indicator */}
-                            <div
-                              className="absolute top-0 h-3 w-1 bg-white rounded-full"
-                              style={{ left: `${((position / 1000) / (selectedTrack.duration_ms / 1000)) * 100}%` }}
-                            />
-                            
-                            {/* Selected clip area */}
-                            <div
-                              className="absolute top-0 h-3 bg-green-500 rounded-full cursor-move"
-                              style={{
-                                left: `${(audioClip.startTime / (selectedTrack.duration_ms / 1000)) * 100}%`,
-                                width: `${(audioClip.duration / (selectedTrack.duration_ms / 1000)) * 100}%`
-                              }}
-                              onMouseDown={(e) => handleClipDragStart(e, 'move')}
-                            />
-                            
-                            {/* Start handle */}
-                            <div
-                              className="absolute top-0 w-4 h-3 bg-green-400 rounded-l-full cursor-ew-resize"
-                              style={{ left: `${(audioClip.startTime / (selectedTrack.duration_ms / 1000)) * 100}%` }}
-                              onMouseDown={(e) => handleClipDragStart(e, 'start')}
-                            />
-                            
-                            {/* End handle */}
-                            <div
-                              className="absolute top-0 w-4 h-3 bg-green-400 rounded-r-full cursor-ew-resize"
-                              style={{ left: `${(audioClip.endTime / (selectedTrack.duration_ms / 1000)) * 100 - 1.5}%` }}
-                              onMouseDown={(e) => handleClipDragStart(e, 'end')}
-                            />
-                          </div>
-                          
-                          {/* Time display */}
-                          <div className="flex justify-between text-xs text-zinc-500">
-                            <span>{formatTime(audioClip.startTime)}</span>
-                            <span>{audioClip.duration.toFixed(1)}s selected</span>
-                            <span>{formatTime(audioClip.endTime)}</span>
-                          </div>
-                        </div>
-                      )}
-                      
-                      {!isPlayerReady && (
-                        <div className="text-center space-y-2">
-                          <p className="text-xs text-zinc-600">
-                            Web Playback SDK not connecting. Make sure:
-                          </p>
-                          <ul className="text-xs text-zinc-700 space-y-1">
-                            <li>• No other Spotify app is playing</li>
-                            <li>• You have Spotify Premium</li>
-                            <li>• Browser allows autoplay</li>
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
+              <div className="text-center py-12 space-y-4">
+                <div className="w-16 h-16 mx-auto bg-zinc-800 rounded-full flex items-center justify-center">
+                  <svg className="w-8 h-8 text-green-500" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+                  </svg>
+                </div>
+                <div>
+                  <h3 className="text-lg font-medium mb-2">Connect Spotify</h3>
+                  <p className="text-sm text-zinc-400 mb-4">
+                    Connect your Spotify account to select music clips and create covers
+                  </p>
+                  <a
+                    href="/profile"
+                    className="inline-flex items-center px-6 py-3 bg-green-500 hover:bg-green-600 text-black rounded-lg font-medium transition-colors"
+                  >
+                    Connect Spotify
+                  </a>
                 </div>
               </div>
-            )}
+            ) : (
+              <div className="space-y-6">
+                {/* Simple Timeline Interface */}
+                <div className="p-6 bg-zinc-950 rounded-xl">
+                  <h3 className="text-sm font-medium text-white mb-6 text-center">Select Your 15-Second Clip</h3>
+                  
+                  {/* Play/Pause Button */}
+                  <div className="flex justify-center mb-6">
+                    <button
+                      onClick={handlePlayPause}
+                      className="w-16 h-16 bg-green-500 hover:bg-green-600 rounded-full flex items-center justify-center text-black transition-colors text-2xl shadow-lg"
+                    >
+                      {isPlaying ? '⏸' : '▶'}
+                    </button>
+                        </div>
+                        
+                  {/* Simple Timeline */}
+                  <div className="space-y-4">
+                        {/* Time display */}
+                    <div className="text-center">
+                      <div className="text-lg font-mono text-green-400 mb-1">
+                        {formatTime(audioClip.startTime)} - {formatTime(audioClip.endTime)}
+                        </div>
+                      <div className="text-xs text-zinc-500">
+                        15 second clip
+                      </div>
+                    </div>
+
+                    {/* Visual Timeline */}
+                    <div className="relative">
+                      {/* Background track */}
+                      <div className="h-2 bg-zinc-800 rounded-full relative overflow-hidden">
+                        {/* Full track background */}
+                        <div className="absolute inset-0 bg-gradient-to-r from-zinc-700 to-zinc-600 rounded-full"></div>
+                        
+                        {/* Selected 15-second segment */}
+                        <div
+                          className="absolute top-0 h-full bg-gradient-to-r from-green-500 to-green-400 rounded-full shadow-lg"
+                          style={{
+                            left: `${(audioClip.startTime / getTotalDuration()) * 100}%`,
+                            width: `${(15 / getTotalDuration()) * 100}%`
+                          }}
+                        />
+
+                        {/* Current playback position */}
+                        <div
+                          className="absolute top-0 w-1 h-full bg-white shadow-lg rounded-full"
+                              style={{
+                            left: `${(position / 1000 / getTotalDuration()) * 100}%`
+                          }}
+                            />
+                          </div>
+                          
+                      {/* Timeline labels */}
+                      <div className="flex justify-between text-xs text-zinc-500 mt-2">
+                        <span>0:00</span>
+                        <span>{formatTime(getTotalDuration())}</span>
+                          </div>
+                        </div>
+
+                    {/* Single Drag Slider */}
+                    <div className="space-y-3">
+                      <input
+                        type="range"
+                        min="0"
+                        max={Math.max(0, getTotalDuration() - 15)}
+                        step="0.1"
+                        value={audioClip.startTime}
+                        onChange={(e) => {
+                          const startTime = parseFloat(e.target.value);
+                          const endTime = Math.min(getTotalDuration(), startTime + 15);
+                          const newClip = { startTime, endTime, duration: 15 };
+                          setAudioClip(newClip);
+                        }}
+                        onMouseUp={() => {
+                          // Auto-play when user finishes dragging
+                          if (user?.spotifyAccessToken && selectedTrack && !selectedTrack.preview_url) {
+                            playTrack(selectedTrack.uri, audioClip.startTime * 1000);
+                          }
+                        }}
+                        className="w-full h-3 bg-zinc-800 rounded-lg appearance-none cursor-pointer slider"
+                        style={{
+                          background: `linear-gradient(to right, 
+                            #27272a 0%, 
+                            #27272a ${(audioClip.startTime / Math.max(getTotalDuration() - 15, 1)) * 100}%, 
+                            #22c55e ${(audioClip.startTime / Math.max(getTotalDuration() - 15, 1)) * 100}%, 
+                            #22c55e ${((audioClip.startTime + 0.1) / Math.max(getTotalDuration() - 15, 1)) * 100}%, 
+                            #27272a ${((audioClip.startTime + 0.1) / Math.max(getTotalDuration() - 15, 1)) * 100}%, 
+                            #27272a 100%)`
+                        }}
+                      />
+                        </div>
+                    </div>
+                </div>
 
             {/* Photos app-style crop interface */}
             <div className="space-y-4">
@@ -1167,6 +1304,8 @@ export default function CreatePage() {
             >
               {isSubmitting ? '...' : 'share'}
             </button>
+              </div>
+            )}
           </div>
         )}
       </div>
