@@ -4,8 +4,8 @@ import { useEffect, useState, useRef } from 'react';
 import { PlayIcon } from '@heroicons/react/24/solid';
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { useDebounce } from 'use-debounce';
+import Link from 'next/link';
 import SongModal from '@/components/SongModal';
-import CoverCard from '@/components/CoverCard';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import ReviewCard from '@/components/ReviewCard';
@@ -57,6 +57,66 @@ interface Track {
     reviewedAt: string;
   };
 }
+
+// Cache interface for Spotify data
+interface SpotifyCacheItem {
+  data: PersonalizedTrack[];
+  timestamp: number;
+  username: string;
+}
+
+// Helper function to check if cache is still valid (24 hours)
+const isCacheValid = (cacheItem: SpotifyCacheItem): boolean => {
+  const CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
+  const now = Date.now();
+  return (now - cacheItem.timestamp) < CACHE_DURATION;
+};
+
+// Helper function to get cache key for new releases
+const getNewReleasesCacheKey = (username: string): string => {
+  return `spotify_new_releases_${username}`;
+};
+
+// Helper function to get cache key for top tracks
+const getTopTracksCacheKey = (username: string): string => {
+  return `spotify_top_tracks_${username}`;
+};
+
+// Helper function to get cached data
+const getCachedData = (cacheKey: string): PersonalizedTrack[] | null => {
+  try {
+    const cached = localStorage.getItem(cacheKey);
+    if (cached) {
+      const cacheItem: SpotifyCacheItem = JSON.parse(cached);
+      if (isCacheValid(cacheItem)) {
+        console.log(`📦 Using cached data for ${cacheKey} (${Math.round((Date.now() - cacheItem.timestamp) / (1000 * 60 * 60))} hours old)`);
+        return cacheItem.data;
+      } else {
+        console.log(`⏰ Cache expired for ${cacheKey}, will fetch fresh data`);
+        localStorage.removeItem(cacheKey);
+      }
+    }
+  } catch (error) {
+    console.error('Error reading cache:', error);
+    localStorage.removeItem(cacheKey);
+  }
+  return null;
+};
+
+// Helper function to set cached data
+const setCachedData = (cacheKey: string, data: PersonalizedTrack[], username: string): void => {
+  try {
+    const cacheItem: SpotifyCacheItem = {
+      data,
+      timestamp: Date.now(),
+      username
+    };
+    localStorage.setItem(cacheKey, JSON.stringify(cacheItem));
+    console.log(`💾 Cached ${data.length} items for ${cacheKey}`);
+  } catch (error) {
+    console.error('Error setting cache:', error);
+  }
+};
 
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
@@ -139,42 +199,74 @@ export default function Home() {
     }
   };
 
-  // Fetch personalized Spotify recommendations
+  // Fetch personalized Spotify recommendations with caching
   useEffect(() => {
     const fetchSpotifyRecommendations = async () => {
       if (!user || activeTab !== 'for you' || !user.spotifyId) return;
 
       console.log('🎵 Starting Spotify recommendations fetch for user:', user.username);
+      
+      // Check cache first for both new releases and top tracks
+      const newReleasesCacheKey = getNewReleasesCacheKey(user.username);
+      const topTracksCacheKey = getTopTracksCacheKey(user.username);
+      
+      const cachedNewReleases = getCachedData(newReleasesCacheKey);
+      const cachedTopTracks = getCachedData(topTracksCacheKey);
+      
+      // If we have cached data for both, use it and skip API calls
+      if (cachedNewReleases && cachedTopTracks) {
+        console.log('📦 Using cached data for both new releases and top tracks');
+        setNewMusicTracks(cachedNewReleases);
+        setOnRepeatTracks(cachedTopTracks);
+        return;
+      }
+
       setIsLoadingSpotify(true);
       setSpotifyError(null);
 
       try {
-        // Fetch new music recommendations
-        console.log('📱 Fetching new releases...');
-        const newMusicResponse = await fetch(`/api/spotify/new-releases?username=${user.username}`);
-        console.log('📱 New releases response status:', newMusicResponse.status);
-        
-        if (newMusicResponse.ok) {
-          const newMusicData = await newMusicResponse.json();
-          console.log('📱 New releases data:', newMusicData);
-          setNewMusicTracks(newMusicData.tracks || []);
+        // Fetch new music recommendations if not cached
+        if (!cachedNewReleases) {
+          console.log('📱 Fetching new releases from API...');
+          const newMusicResponse = await fetch(`/api/spotify/new-releases?username=${user.username}`);
+          console.log('📱 New releases response status:', newMusicResponse.status);
+          
+          if (newMusicResponse.ok) {
+            const newMusicData = await newMusicResponse.json();
+            console.log('📱 New releases data:', newMusicData);
+            const tracks = newMusicData.tracks || [];
+            setNewMusicTracks(tracks);
+            // Cache the data for 24 hours
+            setCachedData(newReleasesCacheKey, tracks, user.username);
+          } else {
+            const errorData = await newMusicResponse.json();
+            console.error('❌ New releases error:', errorData);
+          }
         } else {
-          const errorData = await newMusicResponse.json();
-          console.error('❌ New releases error:', errorData);
+          console.log('📦 Using cached new releases data');
+          setNewMusicTracks(cachedNewReleases);
         }
 
-        // Fetch top tracks (on repeat)
-        console.log('📱 Fetching top tracks...');
-        const topTracksResponse = await fetch(`/api/spotify/top-tracks?username=${user.username}`);
-        console.log('📱 Top tracks response status:', topTracksResponse.status);
-        
-        if (topTracksResponse.ok) {
-          const topTracksData = await topTracksResponse.json();
-          console.log('📱 Top tracks data:', topTracksData);
-          setOnRepeatTracks(topTracksData.tracks || []);
+        // Fetch top tracks if not cached
+        if (!cachedTopTracks) {
+          console.log('📱 Fetching top tracks from API...');
+          const topTracksResponse = await fetch(`/api/spotify/top-tracks?username=${user.username}`);
+          console.log('📱 Top tracks response status:', topTracksResponse.status);
+          
+          if (topTracksResponse.ok) {
+            const topTracksData = await topTracksResponse.json();
+            console.log('📱 Top tracks data:', topTracksData);
+            const tracks = topTracksData.tracks || [];
+            setOnRepeatTracks(tracks);
+            // Cache the data for 24 hours
+            setCachedData(topTracksCacheKey, tracks, user.username);
+          } else {
+            const errorData = await topTracksResponse.json();
+            console.error('❌ Top tracks error:', errorData);
+          }
         } else {
-          const errorData = await topTracksResponse.json();
-          console.error('❌ Top tracks error:', errorData);
+          console.log('📦 Using cached top tracks data');
+          setOnRepeatTracks(cachedTopTracks);
         }
       } catch (error) {
         console.error('❌ Error fetching Spotify recommendations:', error);
@@ -422,7 +514,7 @@ export default function Home() {
                   <div className="flex items-center justify-between">
                     <div>
                       <h3 className="text-lg font-light mb-2 tracking-wide">search</h3>
-                      <p className="text-sm text-zinc-500">find new thoughts</p>
+                      <p className="text-sm text-zinc-500">what others think</p>
                     </div>
                     <div className="flex items-center space-x-2 text-zinc-500">
                       <span className="text-sm">⌘</span>
@@ -448,7 +540,7 @@ export default function Home() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="search for a song..."
+                  placeholder="search songs, artists, albums..."
                   className="flex-1 bg-transparent border-none text-white placeholder:text-zinc-500 focus:outline-none text-lg"
                   autoFocus
                 />
@@ -477,9 +569,10 @@ export default function Home() {
                 </button>
               </div>
 
+              {/* Spotify track search results */}
               {searchResults.length > 0 && (
                 <div className="border-t border-white/10">
-                  <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-h-96 overflow-y-auto">
                     {searchResults.map((track) => (
                       <button
                         key={track.id}
@@ -489,14 +582,14 @@ export default function Home() {
                           setSearchQuery('');
                           setSearchResults([]);
                         }}
-                        className="flex items-center space-x-4 p-4 rounded-lg bg-black/20 hover:bg-black/30 transition-all duration-300 text-left"
+                        className="flex items-center space-x-4 p-4 rounded-lg bg-black/20 hover:bg-black/30 hover:scale-105 transition-all duration-300 text-left"
                       >
                         <img
                           src={track.album.images[0]?.url}
                           alt={track.album.name}
                           className="w-16 h-16 object-cover rounded-lg"
                         />
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <h3 className="font-light text-white truncate">{track.name}</h3>
                           <p className="text-sm text-zinc-400 truncate">{track.artists[0].name}</p>
                           <p className="text-xs text-zinc-600 truncate">{track.album.name}</p>
@@ -509,7 +602,7 @@ export default function Home() {
 
               {searchQuery && searchResults.length === 0 && (
                 <div className="border-t border-white/10 p-8 text-center text-zinc-500">
-                  No results found
+                  No tracks found
                 </div>
               )}
             </div>
@@ -547,12 +640,12 @@ export default function Home() {
               <div className="text-center py-12">
                 <h2 className="text-lg font-light mb-4 text-zinc-300">Connect Spotify for Personalized Recommendations</h2>
                 <p className="text-zinc-500 mb-6">Link your Spotify account to get music tailored just for you</p>
-                <a
+                <Link
                   href="/profile"
                   className="inline-block px-6 py-3 bg-green-500/20 hover:bg-green-500/30 border border-green-500/30 rounded-lg text-green-400 transition-colors"
                 >
                   Connect Spotify
-                </a>
+                </Link>
               </div>
             ) : isLoadingSpotify ? (
               <div className="text-center py-12">
@@ -622,18 +715,15 @@ export default function Home() {
                         <button
                           key={track.id}
                           onClick={() => handlePersonalizedTrackClick(track)}
-                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-500 hover:bg-black/30 text-left"
+                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-300 hover:bg-black/30 hover:scale-105 text-left"
                         >
                           <div className="flex items-start space-x-4 p-4">
                             <div className="relative w-20 h-20 flex-shrink-0">
                               <img
                                 src={track.albumImage}
                                 alt={track.albumName}
-                                className="w-full h-full object-cover rounded filter grayscale group-hover:grayscale-0 transition-all duration-500"
+                                className="w-full h-full object-cover rounded transition-all duration-300"
                               />
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                                <PlayIcon className="w-6 h-6 text-white" />
-                              </div>
                             </div>
                             <div className="flex-grow min-w-0">
                               <h3 className="text-sm font-light mb-1 truncate">{track.trackName}</h3>
@@ -680,18 +770,15 @@ export default function Home() {
                         <button
                           key={track.id}
                           onClick={() => handlePersonalizedTrackClick(track)}
-                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-500 hover:bg-black/30 text-left"
+                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-300 hover:bg-black/30 hover:scale-105 text-left"
                         >
                           <div className="flex items-start space-x-4 p-4">
                             <div className="relative w-24 h-24 flex-shrink-0">
                               <img
                                 src={track.albumImage}
                                 alt={track.albumName}
-                                className="w-full h-full object-cover rounded filter grayscale group-hover:grayscale-0 transition-all duration-500"
+                                className="w-full h-full object-cover rounded transition-all duration-300"
                               />
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                                <PlayIcon className="w-8 h-8 text-white" />
-                              </div>
                             </div>
                             <div className="flex-grow min-w-0">
                               <h3 className="text-base font-light mb-1 truncate">{track.trackName}</h3>
@@ -723,7 +810,7 @@ export default function Home() {
                       {recommendedTracks.map((track) => (
                         <div
                           key={track.id}
-                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-500 hover:bg-black/30 cursor-pointer"
+                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-300 hover:bg-black/30 hover:scale-105 cursor-pointer"
                           onClick={() => handleTrackClick({
                             id: track.id,
                             name: track.title,
@@ -740,11 +827,8 @@ export default function Home() {
                               <img
                                 src={track.image}
                                 alt={track.title}
-                                className="w-full h-full object-cover rounded filter grayscale group-hover:grayscale-0 transition-all duration-500"
+                                className="w-full h-full object-cover rounded transition-all duration-300"
                               />
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                                <PlayIcon className="w-8 h-8 text-white" />
-                              </div>
                             </div>
                             <div className="flex-grow min-w-0">
                               <h3 className="text-base font-light mb-1 truncate">{track.title}</h3>

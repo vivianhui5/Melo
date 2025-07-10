@@ -19,22 +19,41 @@ export interface AudioClip {
   trackUri: string;
 }
 
+export interface ImageAnalysis {
+  embedding: number[];
+  features: string[];
+  objects: string[];
+  scenes: string[];
+  colors: string[];
+  analyzedAt: string;
+}
+
 export interface Cover {
   id: string;
   username: string;
   trackId: string;
   trackName: string;
   artistName: string;
-  albumName: string;
-  albumImage: string;
-  releaseDate: string;
-  description: string;
   imageUrl: string;
-  fileName: string;
+  description?: string;
   createdAt: string;
-  likes: number;
-  likedBy: string[];
-  audioClip?: AudioClip | null;
+  likes?: number;
+  likedBy?: string[];
+  audioClip?: {
+    startTime: number;
+    endTime: number;
+    duration: number;
+  };
+  imageAnalysis?: {
+    features: string[];
+    objects: string[];
+    scenes: string[];
+    colors: string[];
+    brightness: number;
+    contrast: number;
+    analyzedAt: string;
+  };
+  similarityScore?: number; // For search results
 }
 
 export interface User {

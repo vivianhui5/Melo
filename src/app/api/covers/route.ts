@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { collection, addDoc, getDocs, query, where, orderBy, doc, deleteDoc, updateDoc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, storage } from '@/lib/firebase';
+import { imageAnalysisService } from '@/lib/imageAnalysis';
 
 export async function POST(request: NextRequest) {
   try {
@@ -63,6 +64,19 @@ export async function POST(request: NextRequest) {
     };
 
     const docRef = await addDoc(collection(db, 'covers'), coverData);
+
+    // After the cover is successfully saved, analyze the image
+    const imageAnalysis = await imageAnalysisService.analyzeImage(downloadURL);
+    
+    // Update the cover document with image analysis
+    await updateDoc(doc(db, 'covers', docRef.id), {
+      imageAnalysis: {
+        ...imageAnalysis,
+        analyzedAt: new Date().toISOString()
+      }
+    });
+
+    console.log('✅ Image analysis completed for cover:', docRef.id);
 
     return NextResponse.json({ 
       id: docRef.id,

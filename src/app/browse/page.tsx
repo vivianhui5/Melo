@@ -5,6 +5,7 @@ import { MagnifyingGlassIcon, PhotoIcon, XMarkIcon } from '@heroicons/react/24/o
 import { useDebounce } from 'use-debounce';
 import { Cover } from '@/types';
 import CoverCard from '@/components/CoverCard';
+import ImageSearchResults from '@/components/ImageSearchResults';
 
 interface User {
   username: string;
@@ -64,12 +65,6 @@ export default function Browse() {
     };
   }, [isSearching]);
 
-  const filteredCovers = covers.filter(cover =>
-    cover.trackName.toLowerCase().includes(debouncedQuery.toLowerCase()) ||
-    cover.artistName.toLowerCase().includes(debouncedQuery.toLowerCase()) ||
-    cover.username.toLowerCase().includes(debouncedQuery.toLowerCase())
-  );
-
   return (
     <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
       {/* Main Content - Fixed container to match home/profile */}
@@ -82,9 +77,6 @@ export default function Browse() {
               discover covers
             </h1>
           </div>
-          <p className="text-zinc-500 font-light">
-            find your new favorite song through photos
-          </p>
         </div>
 
         {/* Search Button */}
@@ -96,7 +88,7 @@ export default function Browse() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-light mb-2 tracking-wide">search</h3>
-                <p className="text-sm text-zinc-500">find covers, songs, artists, or users</p>
+                <p className="text-sm text-zinc-500">find covers by visual content - try "beach", "dark", "colorful"</p>
               </div>
               <div className="flex items-center space-x-2 text-zinc-500">
                 <span className="text-sm">⌘</span>
@@ -119,15 +111,13 @@ export default function Browse() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="search covers, songs, artists, or users..."
+                  placeholder="search for visual content... (e.g., 'beach', 'dark', 'colorful')"
                   className="flex-1 bg-transparent border-none text-white placeholder:text-zinc-500 focus:outline-none text-lg"
                   autoFocus
                 />
                 {searchQuery && (
                   <button
-                    onClick={() => {
-                      setSearchQuery('');
-                    }}
+                    onClick={() => setSearchQuery('')}
                     className="text-zinc-500 hover:text-white transition-colors"
                     aria-label="Clear search"
                   >
@@ -146,32 +136,19 @@ export default function Browse() {
                 </button>
               </div>
 
-              {searchQuery && filteredCovers.length > 0 && (
+              {/* Image Search Results */}
+              {searchQuery && covers.length > 0 && (
                 <div className="border-t border-white/10">
-                  <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-h-96 overflow-y-auto">
-                    {filteredCovers.slice(0, 12).map((cover) => (
-                      <div key={cover.id} className="p-4 rounded-lg bg-black/20 hover:bg-black/30 transition-all duration-300">
-                        <div className="flex items-center space-x-3">
-                          <img
-                            src={cover.imageUrl}
-                            alt=""
-                            className="w-12 h-12 object-cover rounded-lg"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <h3 className="font-light text-white truncate text-sm">{cover.trackName}</h3>
-                            <p className="text-xs text-zinc-400 truncate">{cover.artistName}</p>
-                            <p className="text-xs text-zinc-600 truncate">by @{cover.username}</p>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                  <div className="p-4">
+                    <h3 className="text-sm text-zinc-400 mb-4">Visual search results</h3>
+                    <ImageSearchResults query={searchQuery} covers={covers} />
                   </div>
                 </div>
               )}
 
-              {searchQuery && filteredCovers.length === 0 && (
+              {searchQuery && covers.length === 0 && (
                 <div className="border-t border-white/10 p-8 text-center text-zinc-500">
-                  No covers found
+                  No covers available to search
                 </div>
               )}
             </div>
@@ -184,7 +161,7 @@ export default function Browse() {
             <div className="text-zinc-500">loading covers...</div>
           </div>
         ) : (
-          (searchQuery ? filteredCovers : covers).length > 0 ? (
+          covers.length > 0 ? (
             <div 
               className="gap-6"
               style={{
@@ -193,7 +170,7 @@ export default function Browse() {
                 columnGap: '1.5rem'
               }}
             >
-              {(searchQuery ? filteredCovers : covers).map((cover) => (
+              {covers.map((cover) => (
                 <div key={cover.id} className="break-inside-avoid mb-6">
                   <CoverCard
                     cover={cover}
@@ -207,9 +184,7 @@ export default function Browse() {
             <div className="text-center py-20">
               <PhotoIcon className="w-16 h-16 text-zinc-600 mx-auto mb-4" />
               <p className="text-zinc-500 text-lg">no covers found</p>
-              <p className="text-zinc-600 text-sm mt-2">
-                {searchQuery ? 'try a different search term' : 'be the first to create a cover!'}
-              </p>
+              <p className="text-zinc-600 text-sm mt-2">be the first to create a cover!</p>
             </div>
           )
         )}
