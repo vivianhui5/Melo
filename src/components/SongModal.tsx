@@ -270,7 +270,7 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
                 {reviews.length === 0 && (
                   <div className="border-t border-white/10 p-6">
                     <p className="text-center text-zinc-500">
-                      No reviews yet. Be the first to review this song!
+                      no reviews yet. be the first to review this song!
                     </p>
                   </div>
                 )}

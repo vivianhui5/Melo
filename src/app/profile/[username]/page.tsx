@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, use } from 'react';
 import { UserCircleIcon, PhotoIcon, MusicalNoteIcon } from '@heroicons/react/24/outline';
 import { StarIcon } from '@heroicons/react/24/solid';
 import { useRouter } from 'next/navigation';
@@ -39,8 +39,9 @@ interface Friend {
 
 type ViewMode = 'covers' | 'reviews';
 
-export default function UserProfile({ params }: { params: { username: string } }) {
+export default function UserProfile({ params }: { params: Promise<{ username: string }> }) {
   const router = useRouter();
+  const resolvedParams = use(params);
   const [user, setUser] = useState<User | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -56,8 +57,8 @@ export default function UserProfile({ params }: { params: { username: string } }
     isLoading: isLoadingCovers,
     error: coversError
   } = useCovers({ 
-    username: params?.username || '', 
-    enabled: !!params?.username && viewMode === 'covers' 
+    username: resolvedParams?.username || '', 
+    enabled: !!resolvedParams?.username && viewMode === 'covers' 
   });
 
   // Global Spotify player for sync and cleanup
@@ -102,7 +103,7 @@ export default function UserProfile({ params }: { params: { username: string } }
 
   useEffect(() => {
     const fetchData = async () => {
-      if (!params?.username) {
+      if (!resolvedParams?.username) {
         setIsLoading(false);
         return;
       }
@@ -113,7 +114,7 @@ export default function UserProfile({ params }: { params: { username: string } }
       try {
         if (viewMode === 'reviews') {
           // Fetch user's reviews
-          const reviewsResponse = await fetch('/api/reviews?username=' + params.username);
+          const reviewsResponse = await fetch('/api/reviews?username=' + resolvedParams.username);
           if (!reviewsResponse.ok) {
             const errorData = await reviewsResponse.json();
             throw new Error(errorData.details || 'Failed to fetch reviews');
@@ -130,11 +131,11 @@ export default function UserProfile({ params }: { params: { username: string } }
     };
 
     fetchData();
-  }, [params?.username, viewMode]);
+  }, [resolvedParams?.username, viewMode]);
 
   useEffect(() => {
     const fetchUserData = async () => {
-      if (!params?.username) return;
+      if (!resolvedParams?.username) return;
       
       setIsLoading(true);
       setError('');
@@ -142,7 +143,7 @@ export default function UserProfile({ params }: { params: { username: string } }
       try {
         // Get user data
         const usersRef = collection(db, 'users');
-        const userQuery = query(usersRef, where('username', '==', params.username));
+        const userQuery = query(usersRef, where('username', '==', resolvedParams.username));
         const userSnapshot = await getDocs(userQuery);
 
         if (userSnapshot.empty) {
@@ -167,14 +168,14 @@ export default function UserProfile({ params }: { params: { username: string } }
         const friendsQuery = query(
           friendsRef,
           where('status', '==', 'accepted'),
-          where('participants', 'array-contains', params.username)
+          where('participants', 'array-contains', resolvedParams.username)
         );
 
         const friendsSnapshot = await getDocs(friendsQuery);
         const friendsList = friendsSnapshot.docs.map(doc => {
           const data = doc.data();
           return {
-            username: data.participants.find((p: string) => p !== params.username),
+            username: data.participants.find((p: string) => p !== resolvedParams.username),
             status: data.status
           };
         });
@@ -190,7 +191,7 @@ export default function UserProfile({ params }: { params: { username: string } }
     };
 
     fetchUserData();
-  }, [params?.username]);
+  }, [resolvedParams?.username]);
 
   const renderStars = (rating: number) => {
     return [...Array(5)].map((_, index) => (

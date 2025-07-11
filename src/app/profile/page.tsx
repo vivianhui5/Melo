@@ -1246,8 +1246,6 @@ export default function Profile() {
 
   if (!user) return null;
 
-  console.log('DEBUG: user.isSpotifyConnected =', user.isSpotifyConnected, 'user object:', user);
-
   return (
     <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
       <div className="max-w-6xl mx-auto px-4 py-16">
@@ -1412,12 +1410,6 @@ export default function Profile() {
                       onDelete={handleCoverDelete}
                       onUpdate={handleCoverUpdate}
                     />
-                    {/* Debug info - remove in production */}
-                    {process.env.NODE_ENV === 'development' && (
-                      <div className="text-xs text-zinc-600 mt-1">
-                        Debug: Token={user?.spotifyAccessToken ? 'EXISTS' : 'MISSING'}, Username={user?.username}
-                      </div>
-                    )}
                   </div>
                 ))}
               </div>
@@ -1561,22 +1553,9 @@ export default function Profile() {
                                 Connect Spotify
                               </button>
                             </div>
-                            {/* Debug info */}
-                            {process.env.NODE_ENV === 'development' && (
-                              <div className="text-xs text-zinc-600 mt-4">
-                                Debug: isSpotifyConnected={user?.isSpotifyConnected?.toString()}, hasToken={!!user?.spotifyAccessToken}
-                              </div>
-                            )}
                           </div>
                         ) : (
                           <div className="space-y-4">
-                            {/* Debug info */}
-                            {process.env.NODE_ENV === 'development' && (
-                              <div className="text-xs text-zinc-600 mb-2">
-                                Debug: Token exists, isReady={isReady}, connectionError={connectionError}
-                              </div>
-                            )}
-                            
                             {/* COPIED EXACT PLAY BUTTON DESIGN FROM COVERCARD */}
                             <div className="flex justify-center">
                               <div className="relative">
@@ -1651,10 +1630,8 @@ export default function Profile() {
                                   const startTime = parseFloat(e.target.value);
                                   const endTime = Math.min(getTotalDuration(), startTime + 15);
                                   setAudioClip({ startTime, endTime, duration: 15, trackUri: selectedTrack?.uri || '' });
-                                  console.log('🎚️ Audio clip changed:', { startTime, endTime });
                                 }}
                                 onMouseUp={() => {
-                                  console.log('🎚️ Slider released, starting playback at:', audioClip.startTime);
                                   if (user?.spotifyAccessToken && selectedTrack && !selectedTrack.preview_url) {
                                     playTrack(`spotify:track:${selectedTrack.id}`, audioClip.startTime * 1000, audioClip);
                                   }

@@ -220,13 +220,13 @@ export async function GET(request: NextRequest) {
       limit * 3 // Get more results for weighted scoring
     );
     
-    // Calculate weighted scores: 75% similarity + 25% likes
+    // Calculate weighted scores: 85% similarity + 15% likes
     const maxLikes = Math.max(...coversWithEmbeddings.map(cover => cover.likes || 0), 1); // Avoid division by 0
     
     const weightedResults = similarCovers.map(cover => {
       const similarityScore = cover.similarity; // Already 0-1
       const likesScore = (cover.likes || 0) / maxLikes; // Normalize to 0-1
-      const weightedScore = (0.75 * similarityScore) + (0.25 * likesScore);
+      const weightedScore = (0.85 * similarityScore) + (0.15 * likesScore);
       
       return {
         ...cover,
