@@ -5,9 +5,9 @@ import { Dialog, Transition } from '@headlessui/react';
 import { StarIcon, PencilIcon, PlusIcon } from '@heroicons/react/24/solid';
 import { query, where, getDocs, collection } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { useRouter } from 'next/navigation';
 import ReviewCard from './ReviewCard';
 import { Review } from '@/types';
+import WriteReviewModal from './WriteReviewModal';
 
 interface Track {
   id: string;
@@ -26,10 +26,10 @@ interface SongModalProps {
 }
 
 export default function SongModal({ isOpen, onClose, track, reviews }: SongModalProps) {
-  const router = useRouter();
   const [user, setUser] = useState<{ username: string } | null>(null);
   const [friends, setFriends] = useState<string[]>([]);
   const [userReview, setUserReview] = useState<Review | null>(null);
+  const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
 
   useEffect(() => {
     const userStr = localStorage.getItem('user');
@@ -97,9 +97,19 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
 
   const handleWriteReview = () => {
     if (!track) return;
-    
-    // Store the selected track in localStorage for the create page
-    const trackData = {
+    setIsWriteReviewOpen(true);
+  };
+
+  const handleReviewSubmitted = () => {
+    // Refresh reviews here if needed
+    setIsWriteReviewOpen(false);
+    // Don't close the song modal automatically - let user decide
+  };
+
+  // Convert track to Spotify format for WriteReviewModal
+  const getSpotifyTrack = () => {
+    if (!track) return null;
+    return {
       id: track.id,
       name: track.title,
       artists: [{ name: track.artist }],
@@ -107,12 +117,10 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
         name: track.album,
         images: [{ url: track.image }],
         release_date: track.year + '-01-01'
-      }
+      },
+      uri: `spotify:track:${track.id}`,
+      duration_ms: 0
     };
-    
-    localStorage.setItem('preselectedTrack', JSON.stringify(trackData));
-    router.push('/create');
-    onClose();
   };
 
   // Calculate average rating
@@ -120,9 +128,14 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
     ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length 
     : 0;
 
-  // Separate friends reviews from other reviews
-  const friendsReviews = reviews.filter(review => friends.includes(review.username));
-  const otherReviews = reviews.filter(review => !friends.includes(review.username));
+  // Separate friends reviews from other reviews and sort by likes
+  const friendsReviews = reviews
+    .filter(review => friends.includes(review.username))
+    .sort((a, b) => (b.likes || 0) - (a.likes || 0)); // Sort by likes descending
+  
+  const otherReviews = reviews
+    .filter(review => !friends.includes(review.username))
+    .sort((a, b) => (b.likes || 0) - (a.likes || 0)); // Sort by likes descending
 
   const renderStars = (rating: number) => {
     return [...Array(5)].map((_, index) => (
@@ -199,7 +212,7 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
                     {user && (
                       <button
                         onClick={handleWriteReview}
-                        className="flex items-center space-x-2 px-4 py-2 bg-white/10 hover:bg-white/20 rounded-lg transition-colors text-sm"
+                        className="flex items-center space-x-2 px-6 py-3 bg-white/5 hover:bg-white/15 border border-white/10 hover:border-white/20 rounded-lg transition-all duration-200 text-sm font-medium text-white hover:scale-105"
                       >
                         {userReview ? (
                           <>
@@ -266,6 +279,13 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
           </div>
         </div>
       </Dialog>
+
+      <WriteReviewModal
+        isOpen={isWriteReviewOpen}
+        onClose={() => setIsWriteReviewOpen(false)}
+        preselectedTrack={getSpotifyTrack()}
+        onReviewSubmitted={handleReviewSubmitted}
+      />
     </Transition>
   );
 } 

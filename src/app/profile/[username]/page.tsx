@@ -1,11 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { UserCircleIcon, PhotoIcon } from '@heroicons/react/24/outline';
+import { UserCircleIcon, PhotoIcon, MusicalNoteIcon } from '@heroicons/react/24/outline';
 import { StarIcon } from '@heroicons/react/24/solid';
 import { useRouter } from 'next/navigation';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { useCovers } from '@/hooks/useCovers';
+import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
 import CoverCard from '@/components/CoverCard';
 
 interface Review {
@@ -19,23 +21,6 @@ interface Review {
   createdAt: string;
 }
 
-interface Cover {
-  id: string;
-  username: string;
-  trackName: string;
-  artistName: string;
-  albumImage: string;
-  imageUrl: string;
-  description?: string;
-  createdAt: string;
-  audioClip: {
-    startTime: number;
-    endTime: number;
-    duration: number;
-  };
-  trackUri: string;
-}
-
 interface User {
   username: string;
   createdAt: string;
@@ -44,6 +29,7 @@ interface User {
   spotifyId?: string;
   isSpotifyConnected?: boolean;
   spotifyConnectedAt?: string;
+  spotifyAccessToken?: string;
 }
 
 interface Friend {
@@ -53,17 +39,58 @@ interface Friend {
 
 type ViewMode = 'covers' | 'reviews';
 
-// Revert to the original working params approach
 export default function UserProfile({ params }: { params: { username: string } }) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
-  const [covers, setCovers] = useState<Cover[]>([]);
+  // Remove the covers state - now handled by useCovers hook
   const [friends, setFriends] = useState<Friend[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('covers');
+
+  // Load covers using the custom hook
+  const {
+    covers,
+    isLoading: isLoadingCovers,
+    error: coversError
+  } = useCovers({ 
+    username: params?.username || '', 
+    enabled: !!params?.username && viewMode === 'covers' 
+  });
+
+  // Global Spotify player for sync and cleanup
+  const { syncPlayerState, stopAllPlayback } = useGlobalSpotifyPlayer();
+
+  // Sync player state when component mounts
+  useEffect(() => {
+    syncPlayerState();
+  }, [syncPlayerState]);
+
+  // Add navigation cleanup - stop playback when navigating away from this page
+  useEffect(() => {
+    const handleLinkClick = (event: Event) => {
+      const target = event.target as HTMLElement;
+      const link = target.closest('a');
+      
+      if (link && link.href && !link.href.includes('#') && !link.target) {
+        const newPath = new URL(link.href).pathname;
+        const currentPath = window.location.pathname;
+        
+        if (currentPath !== newPath && currentPath.includes('/profile/')) {
+          console.log('🔗 Link click detected, navigating away from friend profile, stopping playback...');
+          stopAllPlayback();
+        }
+      }
+    };
+
+    document.addEventListener('click', handleLinkClick);
+
+    return () => {
+      document.removeEventListener('click', handleLinkClick);
+    };
+  }, [stopAllPlayback]);
 
   useEffect(() => {
     // Get current user from localStorage
@@ -93,16 +120,8 @@ export default function UserProfile({ params }: { params: { username: string } }
           }
           const reviewsData = await reviewsResponse.json();
           setReviews(reviewsData);
-        } else {
-          // Fetch user's covers
-          const coversResponse = await fetch('/api/covers?username=' + params.username);
-          if (!coversResponse.ok) {
-            const errorData = await coversResponse.json();
-            throw new Error(errorData.details || 'Failed to fetch covers');
-          }
-          const coversData = await coversResponse.json();
-          setCovers(coversData);
         }
+        // Covers are now handled by useCovers hook - no need to fetch here
       } catch (error) {
         setError(error instanceof Error ? error.message : 'Failed to load data');
       } finally {
@@ -121,7 +140,7 @@ export default function UserProfile({ params }: { params: { username: string } }
       setError('');
 
       try {
-        // Get user data - using the same approach as the original
+        // Get user data
         const usersRef = collection(db, 'users');
         const userQuery = query(usersRef, where('username', '==', params.username));
         const userSnapshot = await getDocs(userQuery);
@@ -163,6 +182,7 @@ export default function UserProfile({ params }: { params: { username: string } }
         setFriends(friendsList);
 
       } catch (error) {
+        console.error('Error fetching user data:', error);
         setError('Failed to load user data');
       } finally {
         setIsLoading(false);
@@ -185,8 +205,8 @@ export default function UserProfile({ params }: { params: { username: string } }
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-zinc-900 text-zinc-300 pt-24 pb-16">
-        <div className="max-w-3xl mx-auto px-4">
+      <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
+        <div className="max-w-6xl mx-auto px-4 py-16">
           <p className="text-center">loading...</p>
         </div>
       </div>
@@ -195,8 +215,8 @@ export default function UserProfile({ params }: { params: { username: string } }
 
   if (error || !user) {
     return (
-      <div className="min-h-screen bg-zinc-900 text-zinc-300 pt-24 pb-16">
-        <div className="max-w-3xl mx-auto px-4">
+      <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
+        <div className="max-w-6xl mx-auto px-4 py-16">
           <p className="text-center text-red-400">{error || 'User not found'}</p>
           <button
             onClick={() => router.back()}
@@ -210,8 +230,8 @@ export default function UserProfile({ params }: { params: { username: string } }
   }
 
   return (
-    <div className="min-h-screen bg-zinc-900 text-zinc-300 pt-24 pb-16">
-      <div className="max-w-3xl mx-auto px-4">
+    <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
+      <div className="max-w-6xl mx-auto px-4 py-16">
         <div className="flex items-center justify-between mb-12">
           <div className="flex items-center space-x-6">
             <div className="w-24 h-24 bg-black/20 rounded-full flex items-center justify-center overflow-hidden">
@@ -238,9 +258,9 @@ export default function UserProfile({ params }: { params: { username: string } }
               </div>
               {user.isSpotifyConnected && user.spotifyConnectedAt && (
                 <div className="flex items-center space-x-2 mt-2">
-                  <div className="w-2 h-2 bg-green-400 rounded-full"></div>
+                  <MusicalNoteIcon className="w-4 h-4 text-green-400" />
                   <span className="text-xs text-green-400">
-                    Spotify connected
+                    Spotify connected {new Date(user.spotifyConnectedAt).toLocaleDateString()}
                   </span>
                 </div>
               )}
@@ -271,7 +291,7 @@ export default function UserProfile({ params }: { params: { username: string } }
                   <div>
                     <h3 className="font-light text-white">{friend.username}</h3>
                     <p className="text-xs text-zinc-500">
-                      mutual friend
+                      friends since {new Date(user?.createdAt || '').toLocaleDateString()}
                     </p>
                   </div>
                 </div>
@@ -280,42 +300,47 @@ export default function UserProfile({ params }: { params: { username: string } }
           </div>
         </div>
 
-        {/* Toggle between Covers and Reviews */}
-        <div className="mb-8 flex space-x-6">
-          <button
-            onClick={() => setViewMode('covers')}
-            className={`text-lg font-light tracking-wide transition-all duration-300 flex items-center space-x-2 ${
-              viewMode === 'covers'
-                ? 'text-white' 
-                : 'text-zinc-500 hover:text-white'
-            }`}
-          >
-            <PhotoIcon className="w-4 h-4" />
-            <span>covers</span>
-          </button>
-          <button
-            onClick={() => setViewMode('reviews')}
-            className={`text-lg font-light tracking-wide transition-all duration-300 flex items-center space-x-2 ${
-              viewMode === 'reviews'
-                ? 'text-white' 
-                : 'text-zinc-500 hover:text-white'
-            }`}
-          >
-            <StarIcon className="w-4 h-4" />
-            <span>reviews</span>
-          </button>
+        {/* Toggle between Covers and Reviews - Fixed order and styling */}
+        <div className="mb-8 flex items-center justify-between">
+          <div className="flex space-x-6">
+            <button
+              onClick={() => setViewMode('covers')}
+              className={`text-lg font-light tracking-wide transition-all duration-300 flex items-center space-x-2 ${
+                viewMode === 'covers'
+                  ? 'text-white' 
+                  : 'text-zinc-500 hover:text-white'
+              }`}
+            >
+              <PhotoIcon className="w-4 h-4" />
+              <span>covers</span>
+            </button>
+            <button
+              onClick={() => setViewMode('reviews')}
+              className={`text-lg font-light tracking-wide transition-all duration-300 flex items-center space-x-2 ${
+                viewMode === 'reviews'
+                  ? 'text-white' 
+                  : 'text-zinc-500 hover:text-white'
+              }`}
+            >
+              <StarIcon className="w-4 h-4" />
+              <span>reviews</span>
+            </button>
+          </div>
         </div>
 
         {/* Content Section */}
         <div className="space-y-6">
-          {isLoading ? (
+          {(viewMode === 'covers' ? isLoadingCovers : isLoading) ? (
             <div className="text-zinc-500">loading {viewMode}...</div>
-          ) : error ? (
-            <div className="text-red-400">{error}</div>
+          ) : (viewMode === 'covers' ? coversError : error) ? (
+            <div className="text-red-400">{viewMode === 'covers' ? coversError?.message : error}</div>
           ) : viewMode === 'covers' ? (
-            // Covers Grid (Pinterest-style)
+            // Covers Grid (Pinterest-style like browse page) - NOW FIRST
             covers.length === 0 ? (
-              <p className="text-zinc-500">no covers yet</p>
+              <div className="text-center py-12">
+                <PhotoIcon className="w-16 h-16 text-zinc-700 mx-auto mb-4" />
+                <p className="text-zinc-500">no covers yet</p>
+              </div>
             ) : (
               <div className="columns-1 sm:columns-2 md:columns-3 gap-6 space-y-6">
                 {covers.map((cover) => (
@@ -331,32 +356,33 @@ export default function UserProfile({ params }: { params: { username: string } }
               </div>
             )
           ) : (
-            // Reviews Grid
+            // Reviews Grid - NOW SECOND with Pinterest-style layout
             reviews.length === 0 ? (
               <p className="text-zinc-500">no reviews yet</p>
             ) : (
-              <div className="space-y-4">
+              <div className="columns-1 sm:columns-2 gap-6 space-y-6">
                 {reviews.map((review) => (
-                  <div
-                    key={review.id}
-                    className="flex items-start space-x-4 p-4 bg-black/20 rounded-lg"
-                  >
-                    <img
-                      src={review.albumImage}
-                      alt={review.albumName}
-                      className="w-16 h-16 object-cover rounded"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-light text-white">{review.trackName}</h3>
-                      <p className="text-sm text-zinc-400">{review.artistName}</p>
-                      <p className="text-xs text-zinc-600 mb-2">{review.albumName}</p>
-                      <div className="flex items-center space-x-1 mb-2">
-                        {renderStars(review.rating)}
+                  <div key={review.id} className="break-inside-avoid mb-6">
+                    <div className="flex items-start space-x-4 p-4 bg-black/20 rounded-lg">
+                      <img
+                        src={review.albumImage}
+                        alt={review.albumName}
+                        className="w-16 h-16 object-cover rounded"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="mb-2">
+                          <h3 className="font-light text-white">{review.trackName}</h3>
+                          <p className="text-sm text-zinc-400">{review.artistName}</p>
+                          <p className="text-xs text-zinc-600">{review.albumName}</p>
+                        </div>
+                        <div className="flex items-center space-x-1 mb-2">
+                          {renderStars(review.rating)}
+                        </div>
+                        <p className="text-sm text-zinc-300">{review.comment}</p>
+                        <p className="text-xs text-zinc-600 mt-2">
+                          {new Date(review.createdAt).toLocaleDateString()}
+                        </p>
                       </div>
-                      <p className="text-sm text-zinc-300">{review.comment}</p>
-                      <p className="text-xs text-zinc-600 mt-2">
-                        {new Date(review.createdAt).toLocaleDateString()}
-                      </p>
                     </div>
                   </div>
                 ))}
@@ -365,9 +391,6 @@ export default function UserProfile({ params }: { params: { username: string } }
           )}
         </div>
       </div>
-
-      {/* Background Gradient */}
-      <div className="fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-zinc-900 via-zinc-900 to-black"></div>
     </div>
   );
 } 

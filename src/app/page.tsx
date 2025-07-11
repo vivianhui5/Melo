@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
-import { PlayIcon } from '@heroicons/react/24/solid';
-import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
-import { useDebounce } from 'use-debounce';
+import { useEffect, useState, useMemo } from 'react';
+import { PlayIcon, PauseIcon } from '@heroicons/react/24/solid';
+import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import Link from 'next/link';
 import SongModal from '@/components/SongModal';
+import WriteReviewModal from '@/components/WriteReviewModal';
+import { useAllCovers } from '@/hooks/useAllCovers';
+import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import ReviewCard from '@/components/ReviewCard';
@@ -19,6 +21,22 @@ interface User {
   spotifyAccessToken?: string;
 }
 
+interface SpotifyPlayerState {
+  paused: boolean;
+  position: number;
+  track_window: {
+    current_track: {
+      id: string;
+      name: string;
+      artists: { name: string }[];
+      album: {
+        name: string;
+        images: { url: string }[];
+      };
+    };
+  };
+}
+
 interface SpotifyTrack {
   id: string;
   name: string;
@@ -28,6 +46,8 @@ interface SpotifyTrack {
     images: { url: string }[];
     release_date: string;
   };
+  uri?: string;
+  preview_url?: string;
 }
 
 interface PersonalizedTrack {
@@ -39,6 +59,7 @@ interface PersonalizedTrack {
   releaseDate: string;
   previewUrl: string | null;
   popularity?: number;
+  uri?: string;
 }
 
 interface Track {
@@ -57,6 +78,10 @@ interface Track {
     reviewedAt: string;
   };
 }
+
+// Remove Spotify Player interfaces since we're using the global context
+
+// Remove global window interface since it's in the hook
 
 // Cache interface for Spotify data
 interface SpotifyCacheItem {
@@ -121,22 +146,210 @@ const setCachedData = (cacheKey: string, data: PersonalizedTrack[], username: st
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState<'for you' | 'friends'>('for you');
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedQuery] = useDebounce(searchQuery, 500);
-  const [searchResults, setSearchResults] = useState<SpotifyTrack[]>([]);
+  const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
   const [selectedTrack, setSelectedTrack] = useState<Track | null>(null);
   const [trackReviews, setTrackReviews] = useState<Review[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [accessToken, setAccessToken] = useState('');
-  const searchRef = useRef<HTMLDivElement>(null);
   const [friendReviewsData, setFriendReviewsData] = useState<Review[]>([]);
   const [isLoadingFriends, setIsLoadingFriends] = useState(false);
   const [newMusicTracks, setNewMusicTracks] = useState<PersonalizedTrack[]>([]);
   const [onRepeatTracks, setOnRepeatTracks] = useState<PersonalizedTrack[]>([]);
   const [isLoadingSpotify, setIsLoadingSpotify] = useState(false);
   const [spotifyError, setSpotifyError] = useState<string | null>(null);
-  const [covers, setCovers] = useState<Cover[]>([]);
+  // Remove manual covers state - now handled by useAllCovers hook
+  
+  // Use the cached covers hook
+  const { covers } = useAllCovers();
+  
+  // Get the latest 6 covers for display
+  const displayCovers = useMemo(() => {
+    return covers
+      .sort((a: Cover, b: Cover) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 6);
+  }, [covers]);
+
+  // Use global Spotify player context
+  const { 
+    deviceId, 
+    isPlaying: globalIsPlaying, 
+    currentState,
+    playTrack,
+    pauseTrack,
+    resumeTrack,
+    stopAllPlayback,
+    syncPlayerState 
+  } = useGlobalSpotifyPlayer();
+
+  const fetchFriendReviews = async () => {
+    if (!user || activeTab !== 'friends') return;
+    
+    setIsLoadingFriends(true);
+    try {
+      // First, get user's friends
+      const friendsRef = collection(db, 'friends');
+      const friendsQuery = query(
+        friendsRef,
+        where('status', '==', 'accepted'),
+        where('participants', 'array-contains', user.username)
+      );
+
+      const friendsSnapshot = await getDocs(friendsQuery);
+      const friendUsernames = friendsSnapshot.docs.map(doc => {
+        const data = doc.data();
+        return data.participants.find((p: string) => p !== user.username);
+      }).filter(Boolean);
+
+      if (friendUsernames.length === 0) {
+        setFriendReviewsData([]);
+        setIsLoadingFriends(false);
+        return;
+      }
+
+      // Fetch reviews from friends
+      const response = await fetch('/api/reviews/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ friendUsernames })
+      });
+
+      if (response.ok) {
+        const reviews = await response.json();
+        
+        const getTime = (createdAt: string | { seconds: number } | undefined): number => {
+          if (!createdAt) return 0;
+          if (typeof createdAt === 'string') {
+            return new Date(createdAt).getTime();
+          }
+          if (typeof createdAt === 'object' && 'seconds' in createdAt) {
+            return createdAt.seconds * 1000;
+          }
+          return 0;
+        };
+
+        // Sort by creation time (newest first)
+        const sortedReviews = reviews.sort((a: Review, b: Review) => {
+          const timeA = getTime(a.createdAt);
+          const timeB = getTime(b.createdAt);
+          return timeB - timeA;
+        });
+
+        setFriendReviewsData(sortedReviews);
+      }
+    } catch (error) {
+      console.error('Error fetching friend reviews:', error);
+    } finally {
+      setIsLoadingFriends(false);
+    }
+  };
+
+  // Remove the old Spotify SDK initialization
+  useEffect(() => {
+    if (!user?.spotifyAccessToken) return;
+    // This useEffect is no longer needed as player is managed globally
+    // The global player context handles initialization and event listeners
+  }, [user?.spotifyAccessToken]);
+
+  // Play/pause track function
+  const handlePlayPause = async (track: SpotifyTrack | PersonalizedTrack, trackUri?: string) => {
+    if (!user?.spotifyAccessToken || !deviceId) {
+      console.log('❌ Play/Pause failed: No Spotify token or device available', {
+        hasToken: !!user?.spotifyAccessToken,
+        deviceId,
+        isReady: !!deviceId
+      });
+      return;
+    }
+
+    const uri = trackUri || ('uri' in track ? track.uri : `spotify:track:${track.id}`);
+    const isCurrentTrack = (currentState as SpotifyPlayerState)?.track_window?.current_track?.id === track.id;
+
+    console.log('🎵 handlePlayPause called:', {
+      trackId: track.id,
+      trackName: 'trackName' in track ? track.trackName : track.name,
+      uri,
+      isCurrentTrack,
+      globalIsPlaying,
+      currentState: currentState ? {
+        paused: (currentState as SpotifyPlayerState).paused,
+        position: (currentState as SpotifyPlayerState).position,
+        currentTrackId: (currentState as SpotifyPlayerState).track_window?.current_track?.id
+      } : null
+    });
+
+    try {
+      if (isCurrentTrack && globalIsPlaying) {
+        // Pause current track
+        console.log('⏸️ Attempting to pause current track...');
+        await pauseTrack();
+        console.log('✅ Pause command completed');
+      } else if (isCurrentTrack && !globalIsPlaying) {
+        // Resume current track
+        console.log('▶️ Attempting to resume current track...');
+        await resumeTrack();
+        console.log('✅ Resume command completed');
+      } else {
+        // Play new track - ensure uri is defined
+        if (uri) {
+          console.log('🎵 Attempting to play new track:', uri);
+          await playTrack(uri);
+          console.log('✅ Play command completed');
+        } else {
+          console.error('❌ No URI available for track');
+        }
+      }
+    } catch (error) {
+      console.error('❌ Error controlling playback:', error);
+    }
+  };
+
+  // Get play button icon for track
+  const getPlayButtonIcon = (trackId: string) => {
+    const isCurrentTrack = (currentState as SpotifyPlayerState)?.track_window?.current_track?.id === trackId;
+    const isTrackPlaying = isCurrentTrack && globalIsPlaying;
+    
+    return isTrackPlaying ? PauseIcon : PlayIcon;
+  };
+
+  // Get play button state for track
+  const getPlayButtonState = (trackId: string) => {
+    const isCurrentTrack = (currentState as SpotifyPlayerState)?.track_window?.current_track?.id === trackId;
+    return {
+      isCurrentTrack,
+      isPlaying: isCurrentTrack && globalIsPlaying,
+      canPlay: !!user?.spotifyAccessToken && !!deviceId
+    };
+  };
+
+  // Add cleanup and sync effects for page transitions
+  useEffect(() => {
+    // Sync player state when component mounts
+    syncPlayerState();
+  }, [syncPlayerState]);
+
+  // Add navigation cleanup - only stop playback when actually changing routes
+  useEffect(() => {
+    // Listen for navigation events by intercepting Link clicks and form submissions
+    const handleLinkClick = (event: Event) => {
+      const target = event.target as HTMLElement;
+      const link = target.closest('a');
+      
+      if (link && link.href && !link.href.includes('#') && !link.target) {
+        const newPath = new URL(link.href).pathname;
+        const currentPath = window.location.pathname;
+        
+        if (currentPath !== newPath && currentPath === '/') {
+          console.log('🔗 Link click detected, navigating away from home, stopping playback...');
+          stopAllPlayback();
+        }
+      }
+    };
+
+    document.addEventListener('click', handleLinkClick);
+
+    return () => {
+      document.removeEventListener('click', handleLinkClick);
+    };
+  }, [stopAllPlayback]);
 
   useEffect(() => {
     const initializeUser = async () => {
@@ -167,8 +380,8 @@ export default function Home() {
           body: 'grant_type=client_credentials'
         });
         
-        const data = await response.json();
-        setAccessToken(data.access_token);
+        await response.json();
+        // Token not needed for this component anymore
       } catch (error) {
         console.error('Error getting Spotify token:', error);
       }
@@ -280,116 +493,8 @@ export default function Home() {
   }, [user, activeTab]);
 
   useEffect(() => {
-    const fetchFriendReviews = async () => {
-      if (!user || activeTab !== 'friends') return;
-
-      setIsLoadingFriends(true);
-      try {
-        // First get all friends
-        const friendsRef = collection(db, 'friends');
-        const friendsQuery = query(
-          friendsRef,
-          where('status', '==', 'accepted'),
-          where('participants', 'array-contains', user.username)
-        );
-        const friendsSnapshot = await getDocs(friendsQuery);
-        
-        // Get all friend usernames
-        const friendUsernames = friendsSnapshot.docs.map(doc => {
-          const data = doc.data();
-          return data.participants.find((p: string) => p !== user.username);
-        });
-
-        if (friendUsernames.length === 0) {
-          setFriendReviewsData([]);
-          setIsLoadingFriends(false);
-          return;
-        }
-
-        // Then get all reviews from friends (without orderBy to avoid composite index)
-        const reviewsRef = collection(db, 'reviews');
-        const reviewsQuery = query(
-          reviewsRef,
-          where('username', 'in', friendUsernames)
-        );
-        const reviewsSnapshot = await getDocs(reviewsQuery);
-
-        const reviews = reviewsSnapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        })) as Review[];
-
-        // Sort by createdAt in JavaScript instead of Firestore
-        const sortedReviews = reviews.sort((a, b) => {
-          // Handle both string and Firestore Timestamp formats
-          const getTime = (createdAt: string | { seconds: number } | undefined): number => {
-            if (typeof createdAt === 'string') {
-              return new Date(createdAt).getTime();
-            }
-            if (createdAt && typeof createdAt === 'object' && 'seconds' in createdAt) {
-              return createdAt.seconds * 1000;
-            }
-            return 0;
-          };
-          
-          const aTime = getTime(a.createdAt);
-          const bTime = getTime(b.createdAt);
-          return bTime - aTime; // desc order
-        });
-
-        setFriendReviewsData(sortedReviews);
-      } catch (error) {
-        console.error('Error fetching friend reviews:', error);
-      } finally {
-        setIsLoadingFriends(false);
-      }
-    };
-
     fetchFriendReviews();
   }, [user, activeTab]);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
-        setIsSearching(false);
-        setSearchQuery('');
-        setSearchResults([]);
-      }
-    };
-
-    if (isSearching) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [isSearching]);
-
-  // Search tracks when query changes
-  useEffect(() => {
-    const searchTracks = async () => {
-      if (!debouncedQuery || !accessToken) return;
-
-      try {
-        const response = await fetch(
-          `https://api.spotify.com/v1/search?q=${encodeURIComponent(debouncedQuery)}&type=track&limit=5`,
-          {
-            headers: {
-              'Authorization': `Bearer ${accessToken}`
-            }
-          }
-        );
-        
-        const data = await response.json();
-        setSearchResults(data.tracks.items);
-      } catch (error) {
-        console.error('Error searching tracks:', error);
-      }
-    };
-
-    searchTracks();
-  }, [debouncedQuery, accessToken]);
 
   const handleTrackClick = async (track: SpotifyTrack | PersonalizedTrack) => {
     // Convert to Track format for the modal
@@ -420,6 +525,20 @@ export default function Home() {
 
   const handlePersonalizedTrackClick = (track: PersonalizedTrack) => {
     handleTrackClick(track);
+  };
+
+  const handleReviewSubmitted = () => {
+    // Refresh friend reviews if we're on the friends tab
+    if (activeTab === 'friends') {
+      fetchFriendReviews();
+    }
+  };
+
+  const handleTrackSelectFromReviewModal = (track: Track, reviews: Review[]) => {
+    // Set the selected track and reviews, then open the SongModal
+    setSelectedTrack(track);
+    setTrackReviews(reviews);
+    setIsModalOpen(true);
   };
 
   // Example recommended tracks to review (fallback)
@@ -466,28 +585,7 @@ export default function Home() {
     },
   ];
 
-  // Fetch covers for the "for you" tab
-  useEffect(() => {
-    const fetchCovers = async () => {
-      if (activeTab !== 'for you') return;
-
-      try {
-        const response = await fetch('/api/covers');
-        if (response.ok) {
-          const coversData = await response.json();
-          // Sort by creation date (newest first) and limit to 6
-          const sortedCovers = coversData
-            .sort((a: Cover, b: Cover) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-            .slice(0, 6);
-          setCovers(sortedCovers);
-        }
-      } catch (error) {
-        console.error('Error fetching covers:', error);
-      }
-    };
-
-    fetchCovers();
-  }, [activeTab]);
+  // Remove the manual covers fetch useEffect - now handled by useAllCovers hook
 
   if (!user) {
     return (
@@ -502,109 +600,28 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
       {/* Main Content */}
-      <div className="max-w-6xl mx-auto px-4 py-16">
+      <div className="max-w-6xl mx-auto px-4 pt-24 pb-16">
+        {/* Header */}
+       
+
         {user && (
-          <div className="mb-8">
+          <div className="mb-12">
             <div className="max-w-6xl mx-auto">
-              <div className="flex items-center justify-between mb-6">
-                <button
-                  onClick={() => setIsSearching(true)}
-                  className="flex-1 group p-6 bg-black/20 hover:bg-black/30 rounded-lg transition-all duration-300 text-left"
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-lg font-light mb-2 tracking-wide">search</h3>
-                      <p className="text-sm text-zinc-500">what others think</p>
-                    </div>
-                    <div className="flex items-center space-x-2 text-zinc-500">
-                      <span className="text-sm">⌘</span>
-                      <span className="text-sm">K</span>
-                    </div>
-                  </div>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Command Palette Style Search */}
-        {isSearching && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-start justify-center">
-            <div 
-              ref={searchRef}
-              className="w-full max-w-6xl mx-4 mt-16 bg-zinc-900/95 rounded-xl border border-white/10 shadow-2xl"
-            >
-              <div className="p-4 flex items-center space-x-4">
-                <MagnifyingGlassIcon className="w-5 h-5 text-zinc-500 flex-shrink-0" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="search songs, artists, albums..."
-                  className="flex-1 bg-transparent border-none text-white placeholder:text-zinc-500 focus:outline-none text-lg"
-                  autoFocus
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => {
-                      setSearchQuery('');
-                      setSearchResults([]);
-                    }}
-                    className="text-zinc-500 hover:text-white transition-colors"
-                    aria-label="Clear search"
-                  >
-                    <XMarkIcon className="w-5 h-5" />
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    setIsSearching(false);
-                    setSearchQuery('');
-                    setSearchResults([]);
-                  }}
-                  className="text-zinc-500 hover:text-white transition-colors ml-2"
-                  aria-label="Close search"
-                >
-                  <span className="text-sm">ESC</span>
-                </button>
-              </div>
-
-              {/* Spotify track search results */}
-              {searchResults.length > 0 && (
-                <div className="border-t border-white/10">
-                  <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-h-96 overflow-y-auto">
-                    {searchResults.map((track) => (
+              <div className="w-full group p-6 bg-black/30 hover:bg-black/40 border border-white/10 hover:border-white/20 rounded-xl transition-all duration-300">
+                <div className="flex items-center justify-between">
+                  <div className="flex-1">
+                    <div className="flex items-center space-x-4">
+                      <MagnifyingGlassIcon className="h-6 w-6 text-zinc-400 group-hover:text-zinc-300 transition-colors" />
                       <button
-                        key={track.id}
-                        onClick={() => {
-                          handleTrackClick(track);
-                          setIsSearching(false);
-                          setSearchQuery('');
-                          setSearchResults([]);
-                        }}
-                        className="flex items-center space-x-4 p-4 rounded-lg bg-black/20 hover:bg-black/30 hover:scale-105 transition-all duration-300 text-left"
+                        onClick={() => setIsWriteReviewOpen(true)}
+                        className="flex-1 bg-transparent border-none text-white text-xl font-light tracking-wide text-left focus:outline-none"
                       >
-                        <img
-                          src={track.album.images[0]?.url}
-                          alt={track.album.name}
-                          className="w-16 h-16 object-cover rounded-lg"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <h3 className="font-light text-white truncate">{track.name}</h3>
-                          <p className="text-sm text-zinc-400 truncate">{track.artists[0].name}</p>
-                          <p className="text-xs text-zinc-600 truncate">{track.album.name}</p>
-                        </div>
+                        <span className="text-zinc-500">search for a song to review</span>
                       </button>
-                    ))}
+                    </div>
                   </div>
                 </div>
-              )}
-
-              {searchQuery && searchResults.length === 0 && (
-                <div className="border-t border-white/10 p-8 text-center text-zinc-500">
-                  No tracks found
-                </div>
-              )}
+              </div>
             </div>
           </div>
         )}
@@ -629,7 +646,7 @@ export default function Home() {
                 : 'text-zinc-500 hover:text-white'
             }`}
           >
-            friends
+            from friends
           </button>
         </div>
 
@@ -711,11 +728,14 @@ export default function Home() {
                   </h2>
                   {newMusicTracks.length > 0 ? (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {newMusicTracks.slice(0, 6).map((track) => (
-                        <button
+                      {newMusicTracks.slice(0, 6).map((track) => {
+                        const PlayButtonIcon = getPlayButtonIcon(track.id);
+                        const buttonState = getPlayButtonState(track.id);
+                        
+                        return (
+                          <div
                           key={track.id}
-                          onClick={() => handlePersonalizedTrackClick(track)}
-                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-300 hover:bg-black/30 hover:scale-105 text-left"
+                            className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-300 hover:bg-black/30 hover:scale-105"
                         >
                           <div className="flex items-start space-x-4 p-4">
                             <div className="relative w-20 h-20 flex-shrink-0">
@@ -724,15 +744,44 @@ export default function Home() {
                                 alt={track.albumName}
                                 className="w-full h-full object-cover rounded transition-all duration-300"
                               />
+                                {/* Play/Pause Button Overlay */}
+                                <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handlePlayPause(track);
+                                    }}
+                                    disabled={!buttonState.canPlay}
+                                    className={`p-2 rounded-full transition-all duration-200 ${
+                                      buttonState.canPlay 
+                                        ? 'bg-white/90 hover:bg-white text-black hover:scale-110' 
+                                        : 'bg-zinc-600 text-zinc-400 cursor-not-allowed'
+                                    } ${buttonState.isCurrentTrack ? 'bg-green-500 text-white' : ''}`}
+                                    aria-label={buttonState.isPlaying ? 'Pause' : 'Play'}
+                                  >
+                                    <PlayButtonIcon className="w-5 h-5" />
+                                  </button>
                             </div>
-                            <div className="flex-grow min-w-0">
+                              </div>
+                              <button
+                                onClick={() => handlePersonalizedTrackClick(track)}
+                                className="flex-grow min-w-0 text-left"
+                              >
                               <h3 className="text-sm font-light mb-1 truncate">{track.trackName}</h3>
                               <p className="text-xs text-zinc-500 mb-1">{track.artistName}</p>
                               <p className="text-xs text-zinc-600">{track.albumName}</p>
+                                {buttonState.isCurrentTrack && buttonState.isPlaying && (
+                                  <div className="mt-1">
+                                    <span className="text-xs px-2 py-1 bg-green-500/20 text-green-400 rounded-full">
+                                      Now Playing
+                                    </span>
+                            </div>
+                                )}
+                        </button>
                             </div>
                           </div>
-                        </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : !isLoadingSpotify ? (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -759,18 +808,21 @@ export default function Home() {
                   )}
                 </div>
 
-                {/* On Repeat Section */}
+                {/* On Repeat Section with Playback Controls */}
                 {onRepeatTracks.length > 0 && (
                   <div>
                     <h2 className="text-sm font-light mb-6 tracking-wide text-zinc-500">
                       on repeat
                     </h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      {onRepeatTracks.slice(0, 8).map((track) => (
-                        <button
+                      {onRepeatTracks.slice(0, 8).map((track) => {
+                        const PlayButtonIcon = getPlayButtonIcon(track.id);
+                        const buttonState = getPlayButtonState(track.id);
+                        
+                        return (
+                          <div
                           key={track.id}
-                          onClick={() => handlePersonalizedTrackClick(track)}
-                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-300 hover:bg-black/30 hover:scale-105 text-left"
+                            className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-300 hover:bg-black/30 hover:scale-105"
                         >
                           <div className="flex items-start space-x-4 p-4">
                             <div className="relative w-24 h-24 flex-shrink-0">
@@ -779,29 +831,56 @@ export default function Home() {
                                 alt={track.albumName}
                                 className="w-full h-full object-cover rounded transition-all duration-300"
                               />
+                                {/* Play/Pause Button Overlay */}
+                                <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handlePlayPause(track);
+                                    }}
+                                    disabled={!buttonState.canPlay}
+                                    className={`p-3 rounded-full transition-all duration-200 ${
+                                      buttonState.canPlay 
+                                        ? 'bg-white/90 hover:bg-white text-black hover:scale-110' 
+                                        : 'bg-zinc-600 text-zinc-400 cursor-not-allowed'
+                                    } ${buttonState.isCurrentTrack ? 'bg-green-500 text-white' : ''}`}
+                                    aria-label={buttonState.isPlaying ? 'Pause' : 'Play'}
+                                  >
+                                    <PlayButtonIcon className="w-6 h-6" />
+                                  </button>
                             </div>
-                            <div className="flex-grow min-w-0">
+                              </div>
+                              <button
+                                onClick={() => handlePersonalizedTrackClick(track)}
+                                className="flex-grow min-w-0 text-left"
+                              >
                               <h3 className="text-base font-light mb-1 truncate">{track.trackName}</h3>
                               <p className="text-sm text-zinc-500 mb-1">{track.artistName}</p>
                               <p className="text-xs text-zinc-600">{track.albumName} · {track.releaseDate.split('-')[0]}</p>
+                                <div className="mt-2 flex items-center gap-2">
                               {track.popularity && (
-                                <div className="mt-2">
                                   <span className="text-xs px-2 py-1 bg-white/5 rounded-full text-zinc-400">
                                     {track.popularity}% popularity
                                   </span>
-                                </div>
-                              )}
-                            </div>
+                                  )}
+                                  {buttonState.isCurrentTrack && buttonState.isPlaying && (
+                                    <span className="text-xs px-2 py-1 bg-green-500/20 text-green-400 rounded-full">
+                                      Now Playing
+                                    </span>
+                                  )}
                           </div>
                         </button>
-                      ))}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
 
                
                 {/* Fallback if no Spotify data */}
-                {newMusicTracks.length === 0 && onRepeatTracks.length === 0 && covers.length === 0 && !isLoadingSpotify && (
+                {newMusicTracks.length === 0 && onRepeatTracks.length === 0 && displayCovers.length === 0 && !isLoadingSpotify && (
                   <div>
                     <h2 className="text-sm font-light mb-8 tracking-wide text-zinc-500">
                       songs we think you{"'"}ll want to review
@@ -892,6 +971,14 @@ export default function Home() {
         }}
         track={selectedTrack}
         reviews={trackReviews}
+      />
+
+      <WriteReviewModal
+        isOpen={isWriteReviewOpen}
+        onClose={() => setIsWriteReviewOpen(false)}
+        preselectedTrack={null}
+        onReviewSubmitted={handleReviewSubmitted}
+        onTrackSelect={handleTrackSelectFromReviewModal}
       />
 
       <style jsx global>{`

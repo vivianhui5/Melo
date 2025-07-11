@@ -2,15 +2,14 @@
 
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { HomeIcon, MagnifyingGlassIcon, PlusCircleIcon, BellIcon, UserCircleIcon } from '@heroicons/react/24/outline';
+import { HomeIcon, MagnifyingGlassIcon, PlusCircleIcon, BellIcon, UserCircleIcon, StarIcon } from '@heroicons/react/24/outline';
 
 const Navigation = () => {
   const pathname = usePathname();
 
   const navItems = [
-    { name: 'home', href: '/', icon: HomeIcon },
-    { name: 'discover', href: '/browse', icon: MagnifyingGlassIcon },
-    { name: 'create', href: '/create', icon: PlusCircleIcon },
+    { name: 'review', href: '/', icon: StarIcon },
+    { name: 'browse', href: '/browse', icon: MagnifyingGlassIcon },
     { name: 'you', href: '/profile', icon: UserCircleIcon },
   ];
 

@@ -28,6 +28,19 @@ export interface ImageAnalysis {
   analyzedAt: string;
 }
 
+export interface GoogleVisionResult {
+  caption: string;
+  labels: string[];
+  objects: string[];
+  texts: string[];
+  landmarks: string[];
+  faces: string[];
+  emotions: string[];
+  colors: string[];
+  atmosphere: string[];
+  confidence: number;
+}
+
 export interface Cover {
   id: string;
   username: string;
@@ -52,6 +65,19 @@ export interface Cover {
     brightness: number;
     contrast: number;
     analyzedAt: string;
+  };
+  googleVisionCaption?: {
+    caption: string;
+    labels: string[];
+    objects: string[];
+    texts: string[];
+    landmarks: string[];
+    faces: string[];
+    emotions: string[];
+    colors: string[];
+    atmosphere: string[];
+    confidence: number;
+    captionedAt: string;
   };
   similarityScore?: number; // For search results
 }

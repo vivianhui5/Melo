@@ -2,7 +2,65 @@ import { NextRequest, NextResponse } from 'next/server';
 import { collection, addDoc, getDocs, query, where, orderBy, doc, deleteDoc, updateDoc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, storage } from '@/lib/firebase';
-import { imageAnalysisService } from '@/lib/imageAnalysis';
+// Remove synchronous imports to speed up compile time
+// import { googleVisionService } from '@/lib/googleVision';
+// import { googleEmbeddingsService } from '@/lib/googleEmbeddings';
+
+// Function to handle background processing asynchronously
+async function processImageAnalysisBackground(coverId: string, downloadURL: string) {
+  try {
+    // Dynamically import services only when needed (reduces initial compile time)
+    const { googleVisionService } = await import('@/lib/googleVision');
+    const { googleEmbeddingsService } = await import('@/lib/googleEmbeddings');
+    
+    console.log('🔍 Starting background Google Vision analysis for cover:', coverId);
+    const visionResult = await googleVisionService.captionImage(downloadURL);
+    
+    if (visionResult && visionResult.caption !== 'Unable to generate caption for this image') {
+      console.log('🔤 Generating embedding from Google Vision analysis...');
+      const embeddingResult = await googleEmbeddingsService.generateEmbeddingForCover(
+        visionResult.caption,
+        visionResult.labels,
+        visionResult.objects,
+        visionResult.faces,
+        visionResult.emotions,
+        visionResult.colors,
+        visionResult.atmosphere
+      );
+      
+      // Update the cover document with both Google Vision caption AND embedding
+      await updateDoc(doc(db, 'covers', coverId), {
+        googleVisionCaption: {
+          caption: visionResult.caption,
+          labels: visionResult.labels,
+          objects: visionResult.objects,
+          texts: visionResult.texts,
+          landmarks: visionResult.landmarks,
+          faces: visionResult.faces,
+          emotions: visionResult.emotions,
+          colors: visionResult.colors,
+          atmosphere: visionResult.atmosphere,
+          confidence: visionResult.confidence,
+          captionedAt: new Date().toISOString(),
+          embedding: embeddingResult.embedding,
+          embeddingText: embeddingResult.text,
+          embeddedAt: new Date().toISOString()
+        }
+      });
+      
+      console.log('✅ Background analysis completed for cover:', coverId);
+    }
+  } catch (error) {
+    console.error('❌ Background analysis failed for cover:', coverId, error);
+    // Optionally update cover with error status
+    await updateDoc(doc(db, 'covers', coverId), {
+      googleVisionCaption: {
+        error: 'Analysis failed',
+        errorAt: new Date().toISOString()
+      }
+    });
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -39,7 +97,7 @@ export async function POST(request: NextRequest) {
     const uploadResult = await uploadBytes(storageRef, file);
     const downloadURL = await getDownloadURL(uploadResult.ref);
 
-    // Save cover data to Firestore
+    // Save cover data to Firestore (without analysis data initially)
     const coverData = {
       username,
       trackId,
@@ -60,27 +118,22 @@ export async function POST(request: NextRequest) {
         endTime: parseFloat(audioClipEnd) || 15,
         duration: parseFloat(audioClipDuration) || 15,
         trackUri: trackUri
-      } : null
+      } : null,
+      // Add processing status
+      processingStatus: 'pending'
     };
 
     const docRef = await addDoc(collection(db, 'covers'), coverData);
 
-    // After the cover is successfully saved, analyze the image
-    const imageAnalysis = await imageAnalysisService.analyzeImage(downloadURL);
-    
-    // Update the cover document with image analysis
-    await updateDoc(doc(db, 'covers', docRef.id), {
-      imageAnalysis: {
-        ...imageAnalysis,
-        analyzedAt: new Date().toISOString()
-      }
+    // OPTIMIZATION: Start background processing without waiting
+    // This makes the API return immediately while analysis happens in background
+    setImmediate(() => {
+      processImageAnalysisBackground(docRef.id, downloadURL);
     });
-
-    console.log('✅ Image analysis completed for cover:', docRef.id);
 
     return NextResponse.json({ 
       id: docRef.id,
-      message: 'Cover uploaded successfully',
+      message: 'Cover uploaded successfully. Analysis processing in background.',
       imageUrl: downloadURL
     });
   } catch (error) {
@@ -121,7 +174,7 @@ export async function GET(request: NextRequest) {
     const covers = snapshot.docs.map(doc => ({
       id: doc.id,
       ...doc.data()
-    }));
+    })) as Array<{ id: string; createdAt: string; [key: string]: unknown }>;
 
     // Sort on client side for username/trackId queries
     if (username || trackId) {

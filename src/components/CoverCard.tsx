@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { HeartIcon, UserCircleIcon, PlayIcon, PauseIcon, EllipsisVerticalIcon, PencilIcon, TrashIcon } from '@heroicons/react/24/solid';
+import { HeartIcon, UserCircleIcon, PlayIcon, PauseIcon, EllipsisVerticalIcon, PencilIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/solid';
 import { HeartIcon as HeartOutlineIcon } from '@heroicons/react/24/outline';
 import { Dialog, Transition } from '@headlessui/react';
 import { Fragment } from 'react';
@@ -41,12 +41,44 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
     playTrack, 
     pauseTrack, 
     isReady, 
-    connectionError,
     isPlaying,
     currentState,
     position,
-    currentClip
+    currentClip,
+    connectionError
   } = useGlobalSpotifyPlayer();
+
+  // Add initialization state tracking
+  const [playerInitialized, setPlayerInitialized] = useState(false);
+  const [retryAttempts, setRetryAttempts] = useState(0);
+  const maxRetryAttempts = 3;
+
+  // Track when player becomes ready
+  useEffect(() => {
+    if (isReady && !connectionError) {
+      console.log('🎵 CoverCard: Spotify player is ready');
+      setPlayerInitialized(true);
+      setRetryAttempts(0);
+    } else if (connectionError) {
+      console.log('❌ CoverCard: Connection error detected:', connectionError);
+      setPlayerInitialized(false);
+    }
+  }, [isReady, connectionError]);
+
+  // Auto-retry initialization if player isn't ready after a delay
+  useEffect(() => {
+    if (!isReady && !connectionError && retryAttempts < maxRetryAttempts) {
+      const retryDelay = (retryAttempts + 1) * 2000; // 2s, 4s, 6s delays
+      console.log(`🔄 CoverCard: Player not ready, scheduling retry ${retryAttempts + 1}/${maxRetryAttempts} in ${retryDelay}ms`);
+      
+      const retryTimer = setTimeout(() => {
+        console.log(`🔄 CoverCard: Retry attempt ${retryAttempts + 1}`);
+        setRetryAttempts(prev => prev + 1);
+      }, retryDelay);
+
+      return () => clearTimeout(retryTimer);
+    }
+  }, [isReady, connectionError, retryAttempts, maxRetryAttempts]);
 
   // Check if this cover belongs to the current user
   const isOwnCover = cover.username === currentUsername;
@@ -105,12 +137,17 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
   // Simplified and more reliable synchronization logic
   const shouldShowPause = () => {
     // Must have playing state and current track
-    if (!isPlaying || !currentState?.track_window?.current_track) {
+    if (!isPlaying || !currentState || typeof currentState !== 'object' || !('track_window' in currentState)) {
+      return false;
+    }
+
+    const trackWindow = currentState.track_window as { current_track?: { id: string } };
+    if (!trackWindow?.current_track) {
       return false;
     }
 
     // Check if this is the right track
-    const currentTrackId = currentState.track_window.current_track.id;
+    const currentTrackId = trackWindow.current_track.id;
     const isRightTrack = currentTrackId === cover.trackId;
     
     if (!isRightTrack) {
@@ -119,11 +156,21 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
 
     // If there's a current clip playing, it must match this cover's clip
     if (currentClip && cover.audioClip) {
-      return (
+      const clipsMatch = (
         currentClip.startTime === cover.audioClip.startTime &&
         currentClip.endTime === cover.audioClip.endTime
       );
-      }
+      
+      // Debug logging for clip matching
+      console.log('🎯 Clip matching check:', {
+        trackId: cover.trackId,
+        currentClip: currentClip,
+        coverClip: cover.audioClip,
+        clipsMatch
+      });
+      
+      return clipsMatch;
+    }
 
     // If no clips involved, just check track match
     return !currentClip && !cover.audioClip;
@@ -155,39 +202,102 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
     }
   };
 
+  // Enhanced playback logic
   const togglePlayback = async () => {
-    if (!cover.audioClip || !userSpotifyToken) return;
+    if (!cover.audioClip || !userSpotifyToken) {
+      console.log('❌ CoverCard: Missing requirements:', {
+        hasAudioClip: !!cover.audioClip,
+        hasToken: !!userSpotifyToken
+      });
+      return;
+    }
+
+    // Check if player is ready
+    if (!isReady) {
+      console.log('⚠️ CoverCard: Player not ready, current state:', {
+        isReady,
+        connectionError,
+        retryAttempts,
+        playerInitialized
+      });
+      
+      // If we haven't exceeded retry attempts, try again
+      if (retryAttempts < maxRetryAttempts) {
+        setRetryAttempts(prev => prev + 1);
+      }
+      return;
+    }
 
     try {
       // If this specific cover clip is playing, pause it
       if (shouldShowPause()) {
-      await pauseTrack();
-    } else {
+        console.log('⏸️ CoverCard: Pausing current clip');
+        await pauseTrack();
+      } else {
         // Otherwise, start playing this cover's clip
+        console.log('▶️ CoverCard: Starting playback for track:', cover.trackId);
         const startTimeMs = cover.audioClip.startTime * 1000;
         await playTrack(
           `spotify:track:${cover.trackId}`, 
           startTimeMs,
-          cover.audioClip
+          {
+            ...cover.audioClip,
+            trackUri: `spotify:track:${cover.trackId}`
+          }
         );
       }
     } catch (error) {
-      console.error('Playback error:', error);
+      console.error('❌ CoverCard: Playback error:', error);
+      // Reset retry attempts on error to allow retrying
+      setRetryAttempts(0);
     }
   };
+
+  // Enhanced button state logic
+  const getPlayButtonState = () => {
+    if (!cover.audioClip || !userSpotifyToken) {
+      return { disabled: true, icon: 'disabled', title: 'Audio clip not available' };
+    }
+    
+    if (!isReady) {
+      if (connectionError) {
+        return { disabled: true, icon: 'error', title: `Connection error: ${connectionError}` };
+      }
+      if (retryAttempts >= maxRetryAttempts) {
+        return { disabled: true, icon: 'error', title: 'Player failed to initialize - try refreshing' };
+      }
+      return { disabled: true, icon: 'loading', title: `Initializing player... (${retryAttempts}/${maxRetryAttempts})` };
+    }
+    
+    if (shouldShowPause()) {
+      return { disabled: false, icon: 'pause', title: 'Pause' };
+    }
+    
+    return { disabled: false, icon: 'play', title: 'Play' };
+  };
+
+  const buttonState = getPlayButtonState();
 
   const getPlaybackProgress = () => {
     if (!shouldShowPause() || !cover.audioClip) return 0;
     
     const currentSeconds = position / 1000;
     const clipProgress = (currentSeconds - cover.audioClip.startTime) / cover.audioClip.duration;
-    return Math.max(0, Math.min(100, clipProgress * 100));
-  };
-
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
+    const progressPercent = Math.max(0, Math.min(100, clipProgress * 100));
+    
+    // Debug logging (remove in production)
+    if (currentSeconds > 0) {
+      console.log('🎯 Progress calculation:', {
+        trackId: cover.trackId,
+        currentSeconds: currentSeconds.toFixed(2),
+        startTime: cover.audioClip.startTime,
+        duration: cover.audioClip.duration,
+        clipProgress: clipProgress.toFixed(3),
+        progressPercent: progressPercent.toFixed(1) + '%'
+      });
+    }
+    
+    return progressPercent;
   };
 
   const handleEdit = async () => {
@@ -279,6 +389,7 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
             <button
               onClick={() => setShowActions(!showActions)}
               className="p-1 text-zinc-400 hover:text-white transition-colors"
+              aria-label="More options"
             >
               <EllipsisVerticalIcon className="w-5 h-5" />
             </button>
@@ -325,28 +436,52 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
           <div className="absolute inset-0 flex items-center justify-center">
             <button
               onClick={togglePlayback}
-              disabled={!isReady}
-              className="p-4 bg-black/70 hover:bg-black/80 rounded-full transition-colors backdrop-blur-sm disabled:opacity-50"
-              aria-label={shouldShowPause() ? 'Pause' : 'Play'}
+              disabled={buttonState.disabled}
+              className={`p-4 rounded-full transition-all duration-200 backdrop-blur-sm ${
+                buttonState.disabled
+                  ? 'bg-zinc-600 text-zinc-400 cursor-not-allowed' 
+                  : 'bg-black/70 hover:bg-black/80 text-white hover:scale-105'
+              }`}
+              aria-label={buttonState.title}
+              title={buttonState.title}
             >
-              {shouldShowPause() ? (
-                <PauseIcon className="w-8 h-8 text-white" />
+              {buttonState.icon === 'loading' ? (
+                <div className="w-8 h-8 border-2 border-zinc-400 border-t-white rounded-full animate-spin" />
+              ) : buttonState.icon === 'error' ? (
+                <XMarkIcon className="w-8 h-8" />
+              ) : buttonState.icon === 'pause' ? (
+                <PauseIcon className="w-8 h-8" />
               ) : (
-                <PlayIcon className="w-8 h-8 text-white" />
+                <PlayIcon className="w-8 h-8" />
               )}
             </button>
           </div>
         )}
         
-        {/* Progress bar for playing clips */}
-        {shouldShowPause() && cover.audioClip && (
+        {/* Enhanced status display */}
+        {cover.audioClip && userSpotifyToken && (
           <div className="absolute bottom-2 left-2 right-2">
-            <div className="h-1 bg-black/30 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-green-500 transition-all duration-300 ease-out"
-                style={{ width: `${getPlaybackProgress()}%` }}
-              />
-            </div>
+            {!isReady && (
+              <div className="bg-black/80 rounded px-2 py-1 text-xs text-center backdrop-blur-sm">
+                {connectionError ? (
+                  <span className="text-red-400">Connection error</span>
+                ) : retryAttempts >= maxRetryAttempts ? (
+                  <span className="text-red-400">Player failed - refresh page</span>
+                ) : (
+                  <span className="text-yellow-400">Initializing player... ({retryAttempts}/{maxRetryAttempts})</span>
+                )}
+              </div>
+            )}
+            
+            {/* Progress bar for playing clips */}
+            {shouldShowPause() && cover.audioClip && (
+              <div className="h-1 bg-black/30 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-green-500 transition-all duration-300 ease-out"
+                  style={{ width: `${getPlaybackProgress()}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -15,9 +15,19 @@ declare global {
   }
 }
 
+interface SpotifyPlayerEvent {
+  message: string;
+}
+
+interface SpotifyDeviceEvent {
+  device_id: string;
+}
+
 interface SpotifyPlayer {
-  addListener: (event: string, callback: (data: any) => void) => void;
-  removeListener: (event: string, callback?: (data: any) => void) => void;
+  addListener(event: 'initialization_error' | 'authentication_error' | 'account_error' | 'playback_error', callback: (data: SpotifyPlayerEvent) => void): void;
+  addListener(event: 'ready' | 'not_ready', callback: (data: SpotifyDeviceEvent) => void): void;
+  addListener(event: 'player_state_changed', callback: (data: SpotifyPlaybackState) => void): void;
+  removeListener: (event: string, callback?: (data: unknown) => void) => void;
   connect: () => Promise<boolean>;
   disconnect: () => void;
   getCurrentState: () => Promise<SpotifyPlaybackState | null>;
@@ -32,40 +42,44 @@ interface SpotifyPlayer {
   nextTrack: () => Promise<void>;
 }
 
+interface SpotifyContext {
+  uri: string;
+  metadata: Record<string, unknown>;
+}
+
+interface SpotifyDisallows {
+  pausing: boolean;
+  peeking_next: boolean;
+  peeking_prev: boolean;
+  resuming: boolean;
+  seeking: boolean;
+  skipping_next: boolean;
+  skipping_prev: boolean;
+}
+
+interface SpotifyTrackInfo {
+  id: string;
+  uri: string;
+  name: string;
+  duration_ms: number;
+  artists: { name: string }[];
+  album: {
+    name: string;
+    images: { url: string }[];
+  };
+}
+
 interface SpotifyPlaybackState {
-  context: any;
-  disallows: any;
+  context: SpotifyContext;
+  disallows: SpotifyDisallows;
   paused: boolean;
   position: number;
   repeat_mode: number;
   shuffle: boolean;
   track_window: {
-    current_track: {
-      id: string;
-      uri: string;
-      name: string;
-      duration_ms: number;
-      artists: { name: string }[];
-      album: {
-        name: string;
-        images: { url: string }[];
-      };
-    };
-    previous_tracks: any[];
-    next_tracks: any[];
-  };
-}
-
-interface SpotifyTrack {
-  id: string;
-  uri: string;
-  name: string;
-  duration_ms: number;
-  artists: Array<{ name: string; uri: string }>;
-  album: {
-    name: string;
-    uri: string;
-    images: Array<{ url: string; height: number; width: number }>;
+    current_track: SpotifyTrackInfo;
+    previous_tracks: SpotifyTrackInfo[];
+    next_tracks: SpotifyTrackInfo[];
   };
 }
 
@@ -74,10 +88,6 @@ interface UseSpotifyPlayerOptions {
   onPlayerReady?: (deviceId: string) => void;
   onPlayerStateChange?: (state: SpotifyPlaybackState) => void;
 }
-
-// Global state to prevent multiple SDK loads
-let sdkLoading = false;
-let sdkLoadPromise: Promise<void> | null = null;
 
 export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChange }: UseSpotifyPlayerOptions) {
   const [player, setPlayer] = useState<SpotifyPlayer | null>(null);
@@ -90,14 +100,18 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [isInitializing, setIsInitializing] = useState(false);
   const [lastProvidedToken, setLastProvidedToken] = useState<string>('');
+  const [isFullyReady, setIsFullyReady] = useState(false); // New state for complete readiness
   
   // Clip monitoring state
   const [currentClip, setCurrentClip] = useState<AudioClip | null>(null);
   const clipCheckInterval = useRef<NodeJS.Timeout | null>(null);
+  
+  // Track when player becomes ready and wait for full initialization
+  const readyTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Improved clip monitoring effect
   useEffect(() => {
-    if (!currentClip || !isPlaying) {
+    if (!currentClip || !isPlaying || !player) {
       if (clipCheckInterval.current) {
         clearInterval(clipCheckInterval.current);
         clipCheckInterval.current = null;
@@ -112,39 +126,55 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
       duration: currentClip.duration
     });
 
-    // Check every 50ms for more responsive stopping
-    clipCheckInterval.current = setInterval(() => {
-      const currentSeconds = position / 1000;
-      
-      // More detailed logging for debugging
-      if (currentSeconds % 1 < 0.1) { // Log roughly every second
-        console.log('🕐 Clip progress:', {
-          currentSeconds: currentSeconds.toFixed(2),
-          endTime: currentClip.endTime,
-          remaining: (currentClip.endTime - currentSeconds).toFixed(2)
-        });
-      }
-      
-      if (currentSeconds >= currentClip.endTime) {
-        console.log('🛑 Clip ended, auto-stopping playback at', currentSeconds.toFixed(2), 'seconds');
+    // Check every 100ms for responsive stopping and progress updates
+    clipCheckInterval.current = setInterval(async () => {
+      try {
+        // Get real-time position from player
+        const state = await player.getCurrentState();
+        if (!state || state.paused) {
+          console.log('🔕 Player paused or no state, stopping clip monitoring');
+          setCurrentClip(null);
+          if (clipCheckInterval.current) {
+            clearInterval(clipCheckInterval.current);
+            clipCheckInterval.current = null;
+          }
+          return;
+        }
+
+        const currentSeconds = state.position / 1000;
         
-        // Use player.pause() directly to avoid callback dependency issues
-        if (player) {
-          player.pause().then(() => {
-            console.log('✅ Clip auto-paused successfully');
-          }).catch((error) => {
-            console.error('❌ Error auto-pausing clip:', error);
+        // Update position for progress bar
+        setPosition(state.position);
+        
+        // More detailed logging for debugging
+        if (Math.floor(currentSeconds) !== Math.floor((state.position - 100) / 1000)) { // Log roughly every second
+          console.log('🕐 Clip progress:', {
+            currentSeconds: currentSeconds.toFixed(2),
+            endTime: currentClip.endTime,
+            remaining: (currentClip.endTime - currentSeconds).toFixed(2)
           });
         }
         
-        setCurrentClip(null);
-        
-        if (clipCheckInterval.current) {
-          clearInterval(clipCheckInterval.current);
-          clipCheckInterval.current = null;
+        // Check if we've reached the end of the clip with some tolerance
+        if (currentSeconds >= currentClip.endTime - 0.1) {
+          console.log('🛑 Clip ended, auto-stopping playback at', currentSeconds.toFixed(2), 'seconds');
+          
+          // Pause immediately
+          await player.pause();
+          console.log('✅ Clip auto-paused successfully');
+          
+          setCurrentClip(null);
+          
+          if (clipCheckInterval.current) {
+            clearInterval(clipCheckInterval.current);
+            clipCheckInterval.current = null;
+          }
         }
+      } catch (error) {
+        console.error('❌ Error in clip monitoring:', error);
+        // Don't stop monitoring on single errors, just log them
       }
-    }, 50); // Check every 50ms for better precision
+    }, 100); // Check every 100ms for better precision and progress updates
 
     return () => {
       if (clipCheckInterval.current) {
@@ -152,7 +182,7 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
         clipCheckInterval.current = null;
       }
     };
-  }, [currentClip, isPlaying, position, player]);
+  }, [currentClip, isPlaying, player]);
 
   // Load Spotify SDK
   const loadSpotifySDK = useCallback(() => {
@@ -353,30 +383,49 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
       });
 
       // Error handling
-      spotifyPlayer.addListener('initialization_error', ({ message }) => {
+      spotifyPlayer.addListener('initialization_error', ({ message }: SpotifyPlayerEvent) => {
         console.error('Spotify Player initialization error:', message);
           setConnectionError(`Initialization error: ${message}`);
           setIsInitializing(false);
       });
 
-      spotifyPlayer.addListener('authentication_error', ({ message }) => {
+      spotifyPlayer.addListener('authentication_error', ({ message }: SpotifyPlayerEvent) => {
         console.error('Spotify Player authentication error:', message);
           setConnectionError(`Authentication failed - try reconnecting Spotify`);
           setIsInitializing(false);
       });
 
-      spotifyPlayer.addListener('account_error', ({ message }) => {
+      spotifyPlayer.addListener('account_error', ({ message }: SpotifyPlayerEvent) => {
         console.error('Spotify Player account error:', message);
           setConnectionError(`Account error: ${message}`);
           setIsInitializing(false);
       });
 
-      spotifyPlayer.addListener('playback_error', ({ message }) => {
+      spotifyPlayer.addListener('playback_error', ({ message }: SpotifyPlayerEvent) => {
         console.error('Spotify Player playback error:', message);
+        
+        // Handle the specific "no list was loaded" error more gracefully
+        if (message.includes('no list was loaded') || message.includes('Cannot perform operation')) {
+          console.log('🔄 Handling "no list was loaded" error by marking player as not fully ready');
+          
+          // Mark as not fully ready and retry initialization after delay
+          setIsFullyReady(false);
+          setConnectionError('Player initializing...');
+          
+          // Retry after a delay
+          setTimeout(() => {
+            console.log('🔄 Retrying player initialization after "no list was loaded" error');
+            setIsFullyReady(true);
+            setConnectionError(null);
+          }, 3000);
+        } else {
+          // Other playback errors - show them but don't retry automatically
+          setConnectionError(`Playback error: ${message}`);
+        }
       });
 
       // Playback status updates
-      spotifyPlayer.addListener('player_state_changed', (state) => {
+      spotifyPlayer.addListener('player_state_changed', (state: SpotifyPlaybackState) => {
         if (!state) return;
         setCurrentState(state);
         setIsPlaying(!state.paused);
@@ -386,20 +435,36 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
       });
 
       // Ready
-      spotifyPlayer.addListener('ready', ({ device_id }) => {
-          console.log('✅ Spotify Player ready with device ID:', device_id);
+      spotifyPlayer.addListener('ready', ({ device_id }: SpotifyDeviceEvent) => {
+        console.log('✅ Spotify Player ready with device ID:', device_id);
         setDeviceId(device_id);
         setIsReady(true);
-          setConnectionError(null);
-          setIsInitializing(false);
-        onPlayerReady?.(device_id);
+        setConnectionError(null);
+        setIsInitializing(false);
+        
+        // Add a delay before marking as fully ready to prevent race conditions
+        if (readyTimeoutRef.current) {
+          clearTimeout(readyTimeoutRef.current);
+        }
+        
+        readyTimeoutRef.current = setTimeout(() => {
+          console.log('🎯 Player fully initialized and ready for operations');
+          setIsFullyReady(true);
+          onPlayerReady?.(device_id);
+        }, 1000); // Wait 1 second after ready event
       });
 
       // Not Ready
-      spotifyPlayer.addListener('not_ready', ({ device_id }) => {
-          console.log('❌ Spotify Player not ready with device ID:', device_id);
+      spotifyPlayer.addListener('not_ready', ({ device_id }: SpotifyDeviceEvent) => {
+        console.log('❌ Spotify Player not ready with device ID:', device_id);
         setIsReady(false);
-          setIsInitializing(false);
+        setIsFullyReady(false);
+        setIsInitializing(false);
+        
+        if (readyTimeoutRef.current) {
+          clearTimeout(readyTimeoutRef.current);
+          readyTimeoutRef.current = null;
+        }
       });
 
       // Connect to the player
@@ -427,21 +492,29 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
     return () => {
       if (player) {
         console.log('Disconnecting Spotify player...');
-        player.disconnect();
+        (player as SpotifyPlayer).disconnect();
         setPlayer(null);
         setDeviceId(null);
         setIsReady(false);
+        setIsFullyReady(false);
         setIsInitializing(false);
+      }
+      
+      // Clean up timeout
+      if (readyTimeoutRef.current) {
+        clearTimeout(readyTimeoutRef.current);
+        readyTimeoutRef.current = null;
       }
     };
   }, [accessToken, loadSpotifySDK, onPlayerReady, onPlayerStateChange, isInitializing, player]);
 
   const playTrack = useCallback(async (trackUri: string, startPosition?: number, clip?: AudioClip) => {
-    if (!accessToken || !deviceId) {
-      console.log('playTrack failed: missing accessToken or deviceId', { 
+    if (!accessToken || !deviceId || !isFullyReady) {
+      console.log('playTrack failed: not fully ready', { 
         accessToken: !!accessToken, 
         deviceId,
-        isReady 
+        isReady,
+        isFullyReady
       });
       return;
     }
@@ -454,7 +527,8 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
         endTime: clip.endTime,
         duration: clip.duration
       } : null,
-      deviceId 
+      deviceId,
+      isFullyReady
     });
 
     try {
@@ -480,6 +554,77 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
         setCurrentClip(null);
       }
 
+      // First, ensure our device is active by transferring playback to it
+      console.log('🔄 Transferring playback to our device...');
+      
+      // Check if device is already active by getting current playback state
+      let deviceCheckResponse;
+      try {
+        deviceCheckResponse = await fetch('https://api.spotify.com/v1/me/player', {
+          headers: { 'Authorization': `Bearer ${accessToken}` }
+        });
+        
+        if (deviceCheckResponse.ok) {
+          const playbackState = await deviceCheckResponse.json();
+          console.log('🎵 Current playback state:', {
+            device: playbackState?.device?.id,
+            isActive: playbackState?.device?.is_active,
+            ourDeviceId: deviceId
+          });
+          
+          // If the device is not our device or not active, transfer playback
+          if (!playbackState?.device || playbackState.device.id !== deviceId || !playbackState.device.is_active) {
+            console.log('🔄 Device not active, transferring playback...');
+            
+            const transferResponse = await fetch('https://api.spotify.com/v1/me/player', {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${accessToken}`
+              },
+              body: JSON.stringify({
+                device_ids: [deviceId],
+                play: false // Don't start playing yet
+              })
+            });
+
+            if (!transferResponse.ok) {
+              console.log('⚠️ Device transfer failed, but continuing...');
+            } else {
+              console.log('✅ Device transfer successful, waiting for activation...');
+              // Extended wait for device to become fully active
+              await new Promise(resolve => setTimeout(resolve, 1500));
+            }
+          } else {
+            console.log('✅ Device already active');
+          }
+        }
+      } catch (_deviceCheckError) {
+        console.log('⚠️ Device check failed, attempting transfer anyway...');
+        
+        const transferResponse = await fetch('https://api.spotify.com/v1/me/player', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${accessToken}`
+          },
+          body: JSON.stringify({
+            device_ids: [deviceId],
+            play: false // Don't start playing yet
+          })
+        });
+
+        if (!transferResponse.ok) {
+          console.log('⚠️ Device transfer failed, continuing anyway...');
+        } else {
+          console.log('✅ Device transfer successful');
+          // Extended delay after device transfer to ensure it's fully ready
+          await new Promise(resolve => setTimeout(resolve, 800));
+        }
+      }
+
+      // Now start playback
+      console.log('▶️ Starting playback...');
       const response = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
         method: 'PUT',
         headers: {
@@ -502,6 +647,45 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
           setConnectionError('Device not found - try refreshing the page');
         } else if (response.status === 403) {
           setConnectionError('Premium account required');
+        } else if (response.status === 502 || errorText.includes('no list was loaded')) {
+          // Handle the "no list was loaded" error specifically
+          console.log('🔄 Retrying with extended initialization delay...');
+          
+          // Mark as not fully ready and retry after a longer delay
+          setIsFullyReady(false);
+          
+          setTimeout(async () => {
+            console.log('🔄 Retrying playback after delay...');
+            setIsFullyReady(true);
+            
+            try {
+              // Retry the same operation
+              const retryResponse = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
+                method: 'PUT',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${accessToken}`
+                },
+                body: JSON.stringify({
+                  uris: [trackUri],
+                  position_ms: startPosition || 0
+                })
+              });
+              
+              if (retryResponse.ok) {
+                console.log('✅ Retry successful');
+                setConnectionError(null);
+              } else {
+                console.error('❌ Retry failed:', retryResponse.status);
+                setConnectionError('Playback initialization failed - try refreshing');
+              }
+            } catch (retryError) {
+              console.error('❌ Retry error:', retryError);
+              setConnectionError('Playback initialization failed - try refreshing');
+            }
+          }, 2000);
+          
+          return;
         } else {
           setConnectionError(`Playback failed: ${response.status}`);
         }
@@ -514,22 +698,58 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
     } catch (error) {
       console.error('Error playing track:', error);
       setCurrentClip(null);
+      
+      // If it's the "no list was loaded" error, provide helpful feedback
+      if (error instanceof Error && error.message.includes('no list was loaded')) {
+        setConnectionError('Player not ready - try refreshing the page');
+      }
     }
-  }, [accessToken, deviceId, isReady, isPlaying, player]);
+  }, [accessToken, deviceId, isReady, isFullyReady, isPlaying, player]);
 
   const pauseTrack = useCallback(async () => {
     if (!player) {
-      console.log('pauseTrack failed: no player');
+      console.log('❌ pauseTrack failed: no player instance');
       return;
     }
+
+    if (!isReady) {
+      console.log('❌ pauseTrack failed: player not ready');
+      return;
+    }
+
     try {
-      console.log('⏸️ Pausing track...');
+      console.log('⏸️ Pausing track via SDK...');
       await player.pause();
+      console.log('✅ SDK pause completed');
       setCurrentClip(null); // Clear clip monitoring when manually pausing
     } catch (error) {
-      console.error('Error pausing track:', error);
+      console.error('❌ SDK pause failed, trying Web API fallback:', error);
+      
+      // Fallback to Web API pause
+      if (accessToken && deviceId) {
+        try {
+          console.log('⏸️ Attempting Web API pause fallback...');
+          const response = await fetch(`https://api.spotify.com/v1/me/player/pause?device_id=${deviceId}`, {
+            method: 'PUT',
+            headers: {
+              'Authorization': `Bearer ${accessToken}`
+            }
+          });
+          
+          if (response.ok) {
+            console.log('✅ Web API pause successful');
+            setCurrentClip(null);
+          } else {
+            console.error('❌ Web API pause failed:', response.status, response.statusText);
+          }
+        } catch (webApiError) {
+          console.error('❌ Web API pause error:', webApiError);
+        }
+      } else {
+        console.error('❌ Cannot use Web API fallback: missing token or deviceId');
+      }
     }
-  }, [player]);
+  }, [player, isReady, accessToken, deviceId]);
 
   const resumeTrack = useCallback(async () => {
     if (!player) return;

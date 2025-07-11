@@ -1,17 +1,20 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { UserCircleIcon, MagnifyingGlassIcon, MusicalNoteIcon, PhotoIcon, EllipsisVerticalIcon, PencilIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { useState, useEffect, useRef } from 'react';
+import { UserCircleIcon, MagnifyingGlassIcon, MusicalNoteIcon, PhotoIcon, EllipsisVerticalIcon, PencilIcon, TrashIcon, PlusIcon, PlayIcon, PauseIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { StarIcon } from '@heroicons/react/24/solid';
 import { Dialog, Transition } from '@headlessui/react';
 import { Fragment } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useDebounce } from 'use-debounce';
 import NotificationBell from '@/components/NotificationBell';
 import SignOutButton from '@/components/SignOutButton';
 import CoverCard from '@/components/CoverCard';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { updateUserData } from '@/utils/userUtils';
+import { useCovers } from '@/hooks/useCovers';
+import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
 
 interface Review {
   id: string;
@@ -22,23 +25,6 @@ interface Review {
   rating: number;
   comment: string;
   createdAt: string;
-}
-
-interface Cover {
-  id: string;
-  username: string;
-  trackName: string;
-  artistName: string;
-  albumImage: string;
-  imageUrl: string;
-  description?: string;
-  createdAt: string;
-  audioClip: {
-    startTime: number;
-    endTime: number;
-    duration: number;
-  };
-  trackUri: string;
 }
 
 interface User {
@@ -58,17 +44,44 @@ interface Friend {
   status: string;
 }
 
+interface SpotifyTrack {
+  id: string;
+  name: string;
+  artists: { name: string }[];
+  album: {
+    name: string;
+    images: { url: string }[];
+    release_date: string;
+  };
+  uri: string;
+  duration_ms: number;
+  preview_url?: string;
+}
+
+interface CropArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface AudioClip {
+  startTime: number;
+  endTime: number;
+  duration: number;
+  trackUri: string;
+}
+
 type ViewMode = 'covers' | 'reviews';
 
 interface ReviewItemProps {
   review: Review;
-  currentUsername: string;
   onDelete: (reviewId: string) => void;
   onUpdate: (reviewId: string, newRating: number, newComment: string) => void;
-  renderStars: (rating: number) => JSX.Element[];
+  renderStars: (rating: number) => React.ReactElement[];
 }
 
-function ReviewItemWithActions({ review, currentUsername, onDelete, onUpdate, renderStars }: ReviewItemProps) {
+function ReviewItemWithActions({ review, onDelete, onUpdate, renderStars }: ReviewItemProps) {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [editRating, setEditRating] = useState(review.rating);
@@ -109,6 +122,7 @@ function ReviewItemWithActions({ review, currentUsername, onDelete, onUpdate, re
         className={`w-6 h-6 ${
           index < rating ? 'text-white' : 'text-zinc-600'
         } hover:text-white transition-colors`}
+        aria-label={`Rate ${index + 1} stars`}
       >
         <StarIcon className="w-full h-full" />
       </button>
@@ -134,6 +148,7 @@ function ReviewItemWithActions({ review, currentUsername, onDelete, onUpdate, re
               <button
                 onClick={() => setShowActions(!showActions)}
                 className="p-1 text-zinc-400 hover:text-white transition-colors"
+                aria-label="Show review actions"
               >
                 <EllipsisVerticalIcon className="w-5 h-5" />
               </button>
@@ -312,29 +327,166 @@ function ReviewItemWithActions({ review, currentUsername, onDelete, onUpdate, re
 export default function Profile() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  
   const [user, setUser] = useState<User | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
-  const [covers, setCovers] = useState<Cover[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
+  const [viewMode, setViewMode] = useState<ViewMode>('covers');
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isSpotifyModalOpen, setIsSpotifyModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<User[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<User[]>([]);
   const [spotifyStatus, setSpotifyStatus] = useState<'idle' | 'connecting' | 'disconnecting'>('idle');
-  const [spotifyMessage, setSpotifyMessage] = useState('');
-  const [viewMode, setViewMode] = useState<ViewMode>('covers');
+  const [spotifyMessage, setSpotifyMessage] = useState<string | null>(null);
+
+  // Use the cached covers hook
+  const {
+    covers,
+    isLoading: isLoadingCovers,
+    error: coversError,
+    createCover,
+    deleteCover,
+    updateCover,
+    isCreating: isSubmittingCover
+  } = useCovers({ 
+    username: user?.username || '', 
+    enabled: !!user?.username && viewMode === 'covers' 
+  });
+
+  // Cover creation state
+  const [isCreateCoverOpen, setIsCreateCoverOpen] = useState(false);
+  const [createStep, setCreateStep] = useState<'search' | 'audio' | 'image'>('search');
+  const [trackSearchQuery, setTrackSearchQuery] = useState('');
+  const [debouncedTrackQuery] = useDebounce(trackSearchQuery, 500);
+  const [trackSearchResults, setTrackSearchResults] = useState<SpotifyTrack[]>([]);
+  const [selectedTrack, setSelectedTrack] = useState<SpotifyTrack | null>(null);
+  const [accessToken, setAccessToken] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [coverDescription, setCoverDescription] = useState('');
+  const [imageNaturalSize, setImageNaturalSize] = useState({ width: 0, height: 0 });
+  const [imageDisplaySize, setImageDisplaySize] = useState({ width: 0, height: 0 });
+  const [cropArea, setCropArea] = useState<CropArea>({ x: 0, y: 0, width: 0, height: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
+  const [dragHandle, setDragHandle] = useState<string>('');
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0, cropX: 0, cropY: 0, cropWidth: 0, cropHeight: 0 });
+  const [audioClip, setAudioClip] = useState<AudioClip>({ startTime: 0, endTime: 15, duration: 15, trackUri: '' });
+
+  // Use global Spotify player - COPIED FROM COVERCARD
+  const {
+    playTrack, 
+    pauseTrack, 
+    isReady, 
+    isPlaying,
+    currentState,
+    position,
+    currentClip,
+    connectionError
+  } = useGlobalSpotifyPlayer();
+
+  // Add initialization state tracking - COPIED FROM COVERCARD
+  const [playerInitialized, setPlayerInitialized] = useState(false);
+  const [retryAttempts, setRetryAttempts] = useState(0);
+  const maxRetryAttempts = 3;
+
+  // Track when player becomes ready - COPIED FROM COVERCARD
+  useEffect(() => {
+    if (isReady && !connectionError) {
+      console.log('🎵 Profile: Spotify player is ready');
+      setPlayerInitialized(true);
+      setRetryAttempts(0);
+    } else if (connectionError) {
+      console.log('❌ Profile: Connection error detected:', connectionError);
+      setPlayerInitialized(false);
+    }
+  }, [isReady, connectionError]);
+
+  // Auto-retry initialization if player isn't ready after a delay - COPIED FROM COVERCARD
+  useEffect(() => {
+    if (!isReady && !connectionError && retryAttempts < maxRetryAttempts) {
+      const retryDelay = (retryAttempts + 1) * 2000; // 2s, 4s, 6s delays
+      console.log(`🔄 Profile: Player not ready, scheduling retry ${retryAttempts + 1}/${maxRetryAttempts} in ${retryDelay}ms`);
+      
+      const retryTimer = setTimeout(() => {
+        console.log(`🔄 Profile: Retry attempt ${retryAttempts + 1}`);
+        setRetryAttempts(prev => prev + 1);
+      }, retryDelay);
+
+      return () => clearTimeout(retryTimer);
+    }
+  }, [isReady, connectionError, retryAttempts, maxRetryAttempts]);
+
+  // Add navigation cleanup - only stop playback when actually changing routes
+  useEffect(() => {
+    const handleLinkClick = (event: Event) => {
+      const target = event.target as HTMLElement;
+      const link = target.closest('a');
+      
+      if (link && link.href && !link.href.includes('#') && !link.target) {
+        const newPath = new URL(link.href).pathname;
+        const currentPath = window.location.pathname;
+        
+        if (currentPath !== newPath && currentPath === '/profile') {
+          console.log('🔗 Link click detected, navigating away from profile, stopping playback...');
+          pauseTrack();
+        }
+      }
+    };
+
+    const handleBeforeUnload = () => {
+      console.log('🔄 Page unloading, stopping playback...');
+      pauseTrack();
+    };
+
+    document.addEventListener('click', handleLinkClick);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => {
+      document.removeEventListener('click', handleLinkClick);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [pauseTrack]);
 
   useEffect(() => {
     const userStr = localStorage.getItem('user');
     if (userStr) {
       const userData = JSON.parse(userStr);
       setUser(userData);
+      console.log('🔑 Profile page user loaded:', {
+        username: userData.username,
+        isSpotifyConnected: userData.isSpotifyConnected,
+        hasSpotifyToken: !!userData.spotifyAccessToken
+      });
       // Fetch updated user data including Spotify info
       fetchUserData(userData.username);
     }
+  }, []);
+
+  // Listen for user updates from other parts of the app
+  useEffect(() => {
+    const handleUserUpdate = () => {
+      const userStr = localStorage.getItem('user');
+      if (userStr) {
+        const userData = JSON.parse(userStr);
+        console.log('🔄 Profile page user updated:', {
+          username: userData.username,
+          isSpotifyConnected: userData.isSpotifyConnected,
+          hasSpotifyToken: !!userData.spotifyAccessToken
+        });
+        setUser(userData);
+      }
+    };
+
+    window.addEventListener('userUpdated', handleUserUpdate);
+    return () => window.removeEventListener('userUpdated', handleUserUpdate);
   }, []);
 
   useEffect(() => {
@@ -343,7 +495,7 @@ export default function Profile() {
     
     if (spotifySuccess) {
       setSpotifyMessage('Spotify account connected successfully!');
-      setTimeout(() => setSpotifyMessage(''), 5000);
+      setTimeout(() => setSpotifyMessage(null), 5000);
       // Refresh user data only if we have a user and haven't already processed this success
       if (user?.username) {
         fetchUserData(user.username);
@@ -354,7 +506,7 @@ export default function Profile() {
       }
     } else if (spotifyError) {
       setSpotifyMessage('Failed to connect Spotify account. Please try again.');
-      setTimeout(() => setSpotifyMessage(''), 5000);
+      setTimeout(() => setSpotifyMessage(null), 5000);
       // Clear the URL parameters
       const url = new URL(window.location.href);
       url.searchParams.delete('spotify_error');
@@ -416,7 +568,7 @@ export default function Profile() {
   useEffect(() => {
     const fetchData = async () => {
       setIsLoading(true);
-      setError('');
+      setError(null);
       
       if (!user?.username) {
         setIsLoading(false);
@@ -433,16 +585,8 @@ export default function Profile() {
           }
           const reviewsData = await reviewsResponse.json();
           setReviews(reviewsData);
-        } else {
-          // Fetch user's covers
-          const coversResponse = await fetch('/api/covers?username=' + user.username);
-          if (!coversResponse.ok) {
-            const errorData = await coversResponse.json();
-            throw new Error(errorData.details || 'Failed to fetch covers');
-          }
-          const coversData = await coversResponse.json();
-          setCovers(coversData);
         }
+        // Covers are now handled by useCovers hook - no need to fetch here
       } catch (error) {
         console.error('Error fetching data:', error);
         setError(error instanceof Error ? error.message : 'Failed to load data');
@@ -522,7 +666,7 @@ export default function Profile() {
 
       if (response.ok) {
         setSpotifyMessage('Spotify account disconnected successfully!');
-        setTimeout(() => setSpotifyMessage(''), 5000);
+        setTimeout(() => setSpotifyMessage(null), 5000);
         // Refresh user data
         await fetchUserData(user.username);
       } else {
@@ -531,7 +675,7 @@ export default function Profile() {
     } catch (error) {
       console.error('Error disconnecting Spotify:', error);
       setSpotifyMessage('Failed to disconnect Spotify account. Please try again.');
-      setTimeout(() => setSpotifyMessage(''), 5000);
+      setTimeout(() => setSpotifyMessage(null), 5000);
     } finally {
       setSpotifyStatus('idle');
     }
@@ -548,16 +692,21 @@ export default function Profile() {
     ));
   };
 
-  const handleCoverDelete = (coverId: string) => {
-    setCovers(prev => prev.filter(cover => cover.id !== coverId));
+  const handleCoverDelete = async (coverId: string) => {
+    if (!user?.username) return;
+    try {
+      await deleteCover({ coverId, username: user.username });
+    } catch (error) {
+      console.error('Error deleting cover:', error);
+    }
   };
 
-  const handleCoverUpdate = (coverId: string, newDescription: string) => {
-    setCovers(prev => prev.map(cover => 
-      cover.id === coverId 
-        ? { ...cover, description: newDescription }
-        : cover
-    ));
+  const handleCoverUpdate = async (coverId: string, newDescription: string) => {
+    try {
+      await updateCover({ coverId, description: newDescription });
+    } catch (error) {
+      console.error('Error updating cover:', error);
+    }
   };
 
   const handleReviewDelete = async (reviewId: string) => {
@@ -576,16 +725,12 @@ export default function Profile() {
 
   const handleReviewUpdate = async (reviewId: string, newRating: number, newComment: string) => {
     try {
-      const response = await fetch(`/api/reviews?id=${reviewId}`, {
+      const response = await fetch(`/api/reviews/${reviewId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          username: user?.username,
-          rating: newRating,
-          comment: newComment
-        })
+        body: JSON.stringify({ rating: newRating, comment: newComment })
       });
 
       if (response.ok) {
@@ -599,6 +744,505 @@ export default function Profile() {
       console.error('Error updating review:', error);
     }
   };
+
+  // PLAYBACK FUNCTIONS - Moved earlier to avoid hoisting issues
+  
+  const getTotalDuration = () => {
+    return selectedTrack?.preview_url ? 30 : (selectedTrack?.duration_ms ? selectedTrack.duration_ms / 1000 : 180);
+  };
+
+  const formatTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  // COPIED EXACT LOGIC FROM COVERCARD - shouldShowPause function
+  const shouldShowPause = () => {
+    // Must have playing state and current track
+    if (!isPlaying || !currentState || typeof currentState !== 'object' || !('track_window' in currentState)) {
+      return false;
+    }
+
+    const trackWindow = currentState.track_window as { current_track?: { id: string } };
+    if (!trackWindow?.current_track) {
+      return false;
+    }
+
+    // Check if this is the right track
+    const currentTrackId = trackWindow.current_track.id;
+    const isRightTrack = currentTrackId === selectedTrack?.id;
+    
+    if (!isRightTrack) {
+      return false;
+    }
+
+    // If there's a current clip playing, it must match this profile page's clip
+    if (currentClip && audioClip) {
+      const clipsMatch = (
+        currentClip.startTime === audioClip.startTime &&
+        currentClip.endTime === audioClip.endTime
+      );
+      
+      // Debug logging for clip matching
+      console.log('🎯 Profile clip matching check:', {
+        trackId: selectedTrack?.id,
+        currentClip: currentClip,
+        audioClip: audioClip,
+        clipsMatch
+      });
+      
+      return clipsMatch;
+    }
+
+    // If no clips involved, just check track match
+    return !currentClip && !audioClip;
+  };
+
+  // COPIED EXACT LOGIC FROM COVERCARD - getPlaybackProgress function
+  const getPlaybackProgress = () => {
+    if (!shouldShowPause() || !audioClip) return 0;
+    
+    const currentSeconds = position / 1000;
+    const clipProgress = (currentSeconds - audioClip.startTime) / audioClip.duration;
+    const progressPercent = Math.max(0, Math.min(100, clipProgress * 100));
+    
+    // Debug logging (remove in production)
+    if (currentSeconds > 0) {
+      console.log('🎯 Profile progress calculation:', {
+        trackId: selectedTrack?.id,
+        currentSeconds: currentSeconds.toFixed(2),
+        startTime: audioClip.startTime,
+        duration: audioClip.duration,
+        clipProgress: clipProgress.toFixed(3),
+        progressPercent: progressPercent.toFixed(1) + '%'
+      });
+    }
+    
+    return progressPercent;
+  };
+
+  // COPIED EXACT LOGIC FROM COVERCARD - Enhanced playback logic
+  const togglePlayback = async () => {
+    if (!audioClip || !user?.spotifyAccessToken) {
+      console.log('❌ Profile: Missing requirements:', {
+        hasAudioClip: !!audioClip,
+        hasToken: !!user?.spotifyAccessToken
+      });
+      return;
+    }
+
+    // Check if player is ready
+    if (!isReady) {
+      console.log('⚠️ Profile: Player not ready, current state:', {
+        isReady,
+        connectionError,
+        retryAttempts,
+        playerInitialized
+      });
+      
+      // If we haven't exceeded retry attempts, try again
+      if (retryAttempts < maxRetryAttempts) {
+        setRetryAttempts(prev => prev + 1);
+      }
+      return;
+    }
+
+    try {
+      // If this specific track clip is playing, pause it
+      if (shouldShowPause()) {
+        console.log('⏸️ Profile: Pausing current clip');
+        await pauseTrack();
+      } else {
+        // Otherwise, start playing this track's clip
+        console.log('▶️ Profile: Starting playback for track:', selectedTrack?.id);
+        const startTimeMs = audioClip.startTime * 1000;
+        await playTrack(
+          `spotify:track:${selectedTrack?.id}`, 
+          startTimeMs,
+          {
+            ...audioClip,
+            trackUri: `spotify:track:${selectedTrack?.id}`
+          }
+        );
+      }
+    } catch (error) {
+      console.error('❌ Profile: Playback error:', error);
+      // Reset retry attempts on error to allow retrying
+      setRetryAttempts(0);
+    }
+  };
+
+  // COPIED EXACT LOGIC FROM COVERCARD - Enhanced button state logic
+  const getPlayButtonState = () => {
+    if (!audioClip || !user?.spotifyAccessToken) {
+      return { disabled: true, icon: 'disabled', title: 'Audio clip not available' };
+    }
+    
+    if (!isReady) {
+      if (connectionError) {
+        return { disabled: true, icon: 'error', title: `Connection error: ${connectionError}` };
+      }
+      if (retryAttempts >= maxRetryAttempts) {
+        return { disabled: true, icon: 'error', title: 'Player failed to initialize - try refreshing' };
+      }
+      return { disabled: true, icon: 'loading', title: `Initializing player... (${retryAttempts}/${maxRetryAttempts})` };
+    }
+    
+    if (shouldShowPause()) {
+      return { disabled: false, icon: 'pause', title: 'Pause' };
+    }
+    
+    return { disabled: false, icon: 'play', title: 'Play' };
+  };
+
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      if (!file.type.startsWith('image/')) {
+        alert('Please select an image file');
+        return;
+      }
+      
+      if (file.size > 10 * 1024 * 1024) {
+        alert('File size must be less than 10MB');
+        return;
+      }
+
+      setSelectedFile(file);
+      
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+      
+      const url = URL.createObjectURL(file);
+      setPreviewUrl(url);
+      
+      if (imageRef.current) {
+        imageRef.current.src = '';
+        imageRef.current.onload = null;
+      }
+      
+      const img = new Image();
+      img.onload = () => {
+        setImageNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+        
+        const maxWidth = 320;
+        const maxHeight = 400;
+        const aspectRatio = img.naturalWidth / img.naturalHeight;
+        
+        let displayWidth, displayHeight;
+        if (aspectRatio > maxWidth / maxHeight) {
+          displayWidth = maxWidth;
+          displayHeight = maxWidth / aspectRatio;
+        } else {
+          displayHeight = maxHeight;
+          displayWidth = maxHeight * aspectRatio;
+        }
+        
+        setImageDisplaySize({ width: displayWidth, height: displayHeight });
+        
+        const cropSize = Math.min(displayWidth, displayHeight) * 0.8;
+        const cropX = (displayWidth - cropSize) / 2;
+        const cropY = (displayHeight - cropSize) / 2;
+        
+        setCropArea({
+          x: cropX,
+          y: cropY,
+          width: cropSize,
+          height: cropSize
+        });
+
+        img.onload = null;
+        img.src = '';
+      };
+      img.src = url;
+    }
+  };
+
+  const handleCropMouseDown = (e: React.MouseEvent, handle: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    if (handle === 'move') {
+      setIsDragging(true);
+    } else {
+      setIsResizing(true);
+      setDragHandle(handle);
+    }
+    
+    setDragStart({
+      x: e.clientX,
+      y: e.clientY,
+      cropX: cropArea.x,
+      cropY: cropArea.y,
+      cropWidth: cropArea.width,
+      cropHeight: cropArea.height
+    });
+  };
+
+  const handleCropMouseMove = (e: React.MouseEvent) => {
+    if (!isDragging && !isResizing) return;
+    
+    const deltaX = e.clientX - dragStart.x;
+    const deltaY = e.clientY - dragStart.y;
+    
+    if (isDragging) {
+      const newX = Math.max(0, Math.min(imageDisplaySize.width - cropArea.width, dragStart.cropX + deltaX));
+      const newY = Math.max(0, Math.min(imageDisplaySize.height - cropArea.height, dragStart.cropY + deltaY));
+      
+      setCropArea(prev => ({
+        ...prev,
+        x: newX,
+        y: newY
+      }));
+    } else if (isResizing) {
+      const newCrop = { ...cropArea };
+      
+      switch (dragHandle) {
+        case 'nw':
+          newCrop.x = Math.max(0, dragStart.cropX + deltaX);
+          newCrop.y = Math.max(0, dragStart.cropY + deltaY);
+          newCrop.width = dragStart.cropWidth - deltaX;
+          newCrop.height = dragStart.cropHeight - deltaY;
+          break;
+        case 'ne':
+          newCrop.y = Math.max(0, dragStart.cropY + deltaY);
+          newCrop.width = dragStart.cropWidth + deltaX;
+          newCrop.height = dragStart.cropHeight - deltaY;
+          break;
+        case 'sw':
+          newCrop.x = Math.max(0, dragStart.cropX + deltaX);
+          newCrop.width = dragStart.cropWidth - deltaX;
+          newCrop.height = dragStart.cropHeight + deltaY;
+          break;
+        case 'se':
+          newCrop.width = dragStart.cropWidth + deltaX;
+          newCrop.height = dragStart.cropHeight + deltaY;
+          break;
+      }
+      
+      newCrop.width = Math.max(50, Math.min(imageDisplaySize.width - newCrop.x, newCrop.width));
+      newCrop.height = Math.max(50, Math.min(imageDisplaySize.height - newCrop.y, newCrop.height));
+      
+      setCropArea(newCrop);
+    }
+  };
+
+  const handleCropMouseUp = () => {
+    setIsDragging(false);
+    setIsResizing(false);
+    setDragHandle('');
+  };
+
+  const resetCrop = () => {
+    const cropSize = Math.min(imageDisplaySize.width, imageDisplaySize.height) * 0.8;
+    const cropX = (imageDisplaySize.width - cropSize) / 2;
+    const cropY = (imageDisplaySize.height - cropSize) / 2;
+    
+    setCropArea({
+      x: cropX,
+      y: cropY,
+      width: cropSize,
+      height: cropSize
+    });
+  };
+
+  const getEditedImageBlob = (): Promise<Blob | null> => {
+    return new Promise((resolve) => {
+      const canvas = canvasRef.current;
+      const img = imageRef.current;
+      
+      if (!canvas || !img) {
+        resolve(null);
+        return;
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+
+      const scaleX = imageNaturalSize.width / imageDisplaySize.width;
+      const scaleY = imageNaturalSize.height / imageDisplaySize.height;
+      
+      const sourceX = cropArea.x * scaleX;
+      const sourceY = cropArea.y * scaleY;
+      const sourceWidth = cropArea.width * scaleX;
+      const sourceHeight = cropArea.height * scaleY;
+
+      canvas.width = sourceWidth;
+      canvas.height = sourceHeight;
+
+      ctx.drawImage(
+        img,
+        sourceX, sourceY, sourceWidth, sourceHeight,
+        0, 0, sourceWidth, sourceHeight
+      );
+
+      canvas.toBlob((blob) => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        canvas.width = 0;
+        canvas.height = 0;
+        resolve(blob);
+      }, 'image/jpeg', 0.9);
+    });
+  };
+
+  const handleSubmitCover = async () => {
+    if (!selectedTrack || !selectedFile || !user) return;
+
+    try {
+      // Stop any playing music immediately when starting submission
+      if (shouldShowPause()) {
+        console.log('🛑 Stopping playback before cover submission');
+        await pauseTrack();
+      }
+
+      const editedBlob = await getEditedImageBlob();
+      const fileToUpload = editedBlob || selectedFile;
+
+      const formData = new FormData();
+      formData.append('file', fileToUpload);
+      formData.append('username', user.username);
+      formData.append('trackId', selectedTrack.id);
+      formData.append('trackName', selectedTrack.name);
+      formData.append('artistName', selectedTrack.artists[0].name);
+      formData.append('albumName', selectedTrack.album.name);
+      formData.append('albumImage', selectedTrack.album.images[0]?.url || '');
+      formData.append('releaseDate', selectedTrack.album.release_date);
+      formData.append('description', coverDescription);
+      formData.append('createdAt', new Date().toISOString());
+      formData.append('audioClipStart', audioClip.startTime.toString());
+      formData.append('audioClipEnd', audioClip.endTime.toString());
+      formData.append('audioClipDuration', audioClip.duration.toString());
+      formData.append('trackUri', selectedTrack.uri);
+
+      await createCover(formData);
+
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+
+      resetCoverForm();
+      setIsCreateCoverOpen(false);
+      console.log('✅ Cover posted successfully, modal closed');
+    } catch (error) {
+      console.error('Error submitting cover:', error);
+      alert('Failed to submit cover. Please try again.');
+    }
+  };
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  const resetCoverForm = () => {
+    // Stop any playing music
+    if (shouldShowPause()) {
+      console.log('🛑 Stopping playback on cover form reset');
+      pauseTrack();
+    }
+
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    setCreateStep('search');
+    setSelectedTrack(null);
+    setTrackSearchQuery('');
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setCoverDescription('');
+    setImageNaturalSize({ width: 0, height: 0 });
+    setImageDisplaySize({ width: 0, height: 0 });
+    setCropArea({ x: 0, y: 0, width: 0, height: 0 });
+    setAudioClip({ startTime: 0, endTime: 15, duration: 15, trackUri: '' });
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  // Stop playback when cover modal closes
+  useEffect(() => {
+    if (!isCreateCoverOpen && shouldShowPause()) {
+      console.log('🛑 Modal closed, stopping playback');
+      pauseTrack();
+    }
+  }, [isCreateCoverOpen, shouldShowPause, pauseTrack]);
+
+  // Get Spotify access token for search
+  useEffect(() => {
+    const getSpotifyToken = async () => {
+      const clientId = '5ef635a25d934d2893aabe08fe2216f4';
+      const clientSecret = 'REDACTED';
+      
+      try {
+        const response = await fetch('https://accounts.spotify.com/api/token', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Authorization': 'Basic ' + btoa(clientId + ':' + clientSecret)
+          },
+          body: 'grant_type=client_credentials'
+        });
+        
+        const data = await response.json();
+        setAccessToken(data.access_token);
+      } catch (error) {
+        console.error('Error getting Spotify token:', error);
+      }
+    };
+
+    getSpotifyToken();
+  }, []);
+
+  // Search tracks when query changes
+  useEffect(() => {
+    const searchTracks = async () => {
+      if (!debouncedTrackQuery || !accessToken) return;
+
+      try {
+        const response = await fetch(
+          `https://api.spotify.com/v1/search?q=${encodeURIComponent(debouncedTrackQuery)}&type=track&limit=8`,
+          {
+            headers: {
+              'Authorization': `Bearer ${accessToken}`
+            }
+          }
+        );
+        
+        const data = await response.json();
+        setTrackSearchResults(data.tracks.items);
+      } catch (error) {
+        console.error('Error searching tracks:', error);
+      }
+    };
+
+    searchTracks();
+  }, [debouncedTrackQuery, accessToken]);
+
+  // Initialize audio clip when track is selected
+  useEffect(() => {
+    if (selectedTrack) {
+      const durationSeconds = selectedTrack.duration_ms / 1000;
+      const clipDuration = Math.min(15, durationSeconds);
+      setAudioClip({ startTime: 0, endTime: clipDuration, duration: clipDuration, trackUri: selectedTrack.uri });
+    }
+  }, [selectedTrack]);
 
   if (!user) return null;
 
@@ -699,7 +1343,8 @@ export default function Profile() {
         </div>
 
         {/* Toggle between Covers and Reviews - Fixed order and styling */}
-        <div className="mb-8 flex space-x-6">
+        <div className="mb-8 flex items-center justify-between">
+          <div className="flex space-x-6">
           <button
             onClick={() => setViewMode('covers')}
             className={`text-lg font-light tracking-wide transition-all duration-300 flex items-center space-x-2 ${
@@ -722,19 +1367,40 @@ export default function Profile() {
             <StarIcon className="w-4 h-4" />
             <span>reviews</span>
           </button>
+          </div>
+          
+          {viewMode === 'covers' && (
+            <button
+              onClick={() => setIsCreateCoverOpen(true)}
+              className="flex items-center space-x-2 px-4 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-white text-sm transition-all duration-200 hover:scale-105"
+            >
+              <PlusIcon className="w-4 h-4" />
+              <span>create cover</span>
+            </button>
+          )}
+          
         </div>
 
         {/* Content Section */}
         <div className="space-y-6">
           
-          {isLoading ? (
+          {(viewMode === 'covers' ? isLoadingCovers : isLoading) ? (
             <div className="text-zinc-500">loading {viewMode}...</div>
-          ) : error ? (
-            <div className="text-red-400">{error}</div>
+          ) : (viewMode === 'covers' ? coversError : error) ? (
+            <div className="text-red-400">{viewMode === 'covers' ? coversError?.message : error}</div>
           ) : viewMode === 'covers' ? (
             // Covers Grid (Pinterest-style like browse page) - NOW FIRST
             covers.length === 0 ? (
+              <div className="text-center py-12">
+                <PhotoIcon className="w-16 h-16 text-zinc-700 mx-auto mb-4" />
               <p className="text-zinc-500">no covers yet</p>
+                <button
+                  onClick={() => setIsCreateCoverOpen(true)}
+                  className="mt-4 px-6 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-white text-sm transition-colors"
+                >
+                  create your first cover
+                </button>
+              </div>
             ) : (
               <div className="columns-1 sm:columns-2 md:columns-3 gap-6 space-y-6">
                 {covers.map((cover) => (
@@ -746,6 +1412,12 @@ export default function Profile() {
                       onDelete={handleCoverDelete}
                       onUpdate={handleCoverUpdate}
                     />
+                    {/* Debug info - remove in production */}
+                    {process.env.NODE_ENV === 'development' && (
+                      <div className="text-xs text-zinc-600 mt-1">
+                        Debug: Token={user?.spotifyAccessToken ? 'EXISTS' : 'MISSING'}, Username={user?.username}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -760,7 +1432,6 @@ export default function Profile() {
                   <div key={review.id} className="break-inside-avoid mb-6">
                     <ReviewItemWithActions
                       review={review}
-                      currentUsername={user?.username || ''}
                       onDelete={handleReviewDelete}
                       onUpdate={handleReviewUpdate}
                       renderStars={renderStars}
@@ -772,6 +1443,518 @@ export default function Profile() {
           )}
         </div>
       </div>
+
+      {/* Create Cover Modal */}
+      <Transition appear show={isCreateCoverOpen} as={Fragment}>
+        <Dialog as="div" className="relative z-50" onClose={() => {
+          resetCoverForm();
+          setIsCreateCoverOpen(false);
+        }}>
+          <Transition.Child
+            as={Fragment}
+            enter="ease-out duration-300"
+            enterFrom="opacity-0"
+            enterTo="opacity-100"
+            leave="ease-in duration-200"
+            leaveFrom="opacity-100"
+            leaveTo="opacity-0"
+          >
+            <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" />
+          </Transition.Child>
+
+          <div className="fixed inset-0 overflow-y-auto">
+            <div className="flex min-h-full items-center justify-center p-4">
+              <Transition.Child
+                as={Fragment}
+                enter="ease-out duration-300"
+                enterFrom="opacity-0 scale-95"
+                enterTo="opacity-100 scale-100"
+                leave="ease-in duration-200"
+                leaveFrom="opacity-100 scale-100"
+                leaveTo="opacity-0 scale-95"
+              >
+                <Dialog.Panel className="w-full max-w-md transform overflow-hidden rounded-xl bg-zinc-900 shadow-xl transition-all">
+                  <div className="p-6">
+                    <Dialog.Title className="text-lg font-light text-white mb-6 flex items-center space-x-3">
+                      <PhotoIcon className="w-6 h-6" />
+                      <span>Create Cover</span>
+                    </Dialog.Title>
+
+                    {/* Step 1: Search for Track */}
+                    {createStep === 'search' && (
+                      <div className="space-y-4">
+                        <div className="relative">
+                          <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-zinc-600" />
+                          <input
+                            type="text"
+                            value={trackSearchQuery}
+                            onChange={(e) => setTrackSearchQuery(e.target.value)}
+                            placeholder="search for a song..."
+                            className="w-full pl-10 pr-4 py-3 bg-black/20 border border-zinc-800 rounded-xl text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-700"
+                            autoFocus
+                          />
+                        </div>
+
+                        {trackSearchResults.length > 0 && (
+                          <div className="space-y-2 max-h-64 overflow-y-auto">
+                            {trackSearchResults.map((track) => (
+                              <button
+                                key={track.id}
+                                onClick={() => {
+                                  setSelectedTrack(track);
+                                  setCreateStep('audio');
+                                }}
+                                className="w-full flex items-center space-x-3 p-3 hover:bg-black/20 rounded-xl transition-colors text-left"
+                              >
+                                <img
+                                  src={track.album.images[0]?.url}
+                                  alt=""
+                                  className="w-10 h-10 object-cover rounded-lg"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-sm font-medium truncate text-white">{track.name}</p>
+                                  <p className="text-xs text-zinc-500 truncate">{track.artists[0].name}</p>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {trackSearchQuery && trackSearchResults.length === 0 && debouncedTrackQuery && (
+                          <div className="text-center py-4">
+                            <p className="text-zinc-500 text-sm">no songs found</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Step 2: Select Audio Clip */}
+                    {createStep === 'audio' && selectedTrack && (
+                      <div className="space-y-6">
+                        {/* Song info */}
+                        <div className="flex items-center space-x-3">
+                          <img
+                            src={selectedTrack.album.images[0]?.url}
+                            alt=""
+                            className="w-12 h-12 object-cover rounded-lg"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="font-medium truncate text-white">{selectedTrack.name}</p>
+                            <p className="text-sm text-zinc-500 truncate">{selectedTrack.artists[0].name}</p>
+                          </div>
+                        </div>
+
+                        {!user?.spotifyAccessToken ? (
+                          <div className="text-center py-8 space-y-4">
+                            <MusicalNoteIcon className="w-12 h-12 text-zinc-600 mx-auto" />
+                            <div>
+                              <p className="text-sm text-zinc-400 mb-4">
+                                Connect Spotify to select audio clips
+                              </p>
+                              <button
+                                onClick={() => {
+                                  setIsCreateCoverOpen(false);
+                                  setIsSpotifyModalOpen(true);
+                                }}
+                                className="px-4 py-2 bg-green-500/20 hover:bg-green-500/30 border border-green-500/30 rounded-lg text-green-400 text-sm transition-colors"
+                              >
+                                Connect Spotify
+                              </button>
+                            </div>
+                            {/* Debug info */}
+                            {process.env.NODE_ENV === 'development' && (
+                              <div className="text-xs text-zinc-600 mt-4">
+                                Debug: isSpotifyConnected={user?.isSpotifyConnected?.toString()}, hasToken={!!user?.spotifyAccessToken}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-4">
+                            {/* Debug info */}
+                            {process.env.NODE_ENV === 'development' && (
+                              <div className="text-xs text-zinc-600 mb-2">
+                                Debug: Token exists, isReady={isReady}, connectionError={connectionError}
+                              </div>
+                            )}
+                            
+                            {/* COPIED EXACT PLAY BUTTON DESIGN FROM COVERCARD */}
+                            <div className="flex justify-center">
+                              <div className="relative">
+                                <button
+                                  onClick={togglePlayback}
+                                  disabled={getPlayButtonState().disabled}
+                                  className={`p-4 rounded-full transition-all duration-200 backdrop-blur-sm ${
+                                    getPlayButtonState().disabled
+                                      ? 'bg-zinc-600 text-zinc-400 cursor-not-allowed' 
+                                      : 'bg-black/70 hover:bg-black/80 text-white hover:scale-105'
+                                  }`}
+                                  aria-label={getPlayButtonState().title}
+                                  title={getPlayButtonState().title}
+                                >
+                                  {getPlayButtonState().icon === 'loading' ? (
+                                    <div className="w-8 h-8 border-2 border-zinc-400 border-t-white rounded-full animate-spin" />
+                                  ) : getPlayButtonState().icon === 'error' ? (
+                                    <XMarkIcon className="w-8 h-8" />
+                                  ) : getPlayButtonState().icon === 'pause' ? (
+                                    <PauseIcon className="w-8 h-8" />
+                                  ) : (
+                                    <PlayIcon className="w-8 h-8" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* COPIED EXACT STATUS DISPLAY FROM COVERCARD */}
+                            {audioClip && user?.spotifyAccessToken && (
+                              <div className="space-y-2">
+                                {!isReady && (
+                                  <div className="bg-black/80 rounded px-2 py-1 text-xs text-center backdrop-blur-sm">
+                                    {connectionError ? (
+                                      <span className="text-red-400">Connection error</span>
+                                    ) : retryAttempts >= maxRetryAttempts ? (
+                                      <span className="text-red-400">Player failed - refresh page</span>
+                                    ) : (
+                                      <span className="text-yellow-400">Initializing player... ({retryAttempts}/{maxRetryAttempts})</span>
+                                    )}
+                                  </div>
+                                )}
+                                
+                                {/* COPIED EXACT PROGRESS BAR FROM COVERCARD */}
+                                {shouldShowPause() && audioClip && (
+                                  <div className="h-1 bg-black/30 rounded-full overflow-hidden">
+                                    <div
+                                      className="h-full bg-green-500 transition-all duration-300 ease-out"
+                                      style={{ width: `${getPlaybackProgress()}%` }}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Time display */}
+                            <div className="text-center">
+                              <div className="text-lg font-mono text-green-400 mb-1">
+                                {formatTime(audioClip.startTime)} - {formatTime(audioClip.endTime)}
+                              </div>
+                              <div className="text-xs text-zinc-500">15 second clip</div>
+                            </div>
+
+                            {/* Timeline slider */}
+                            <div className="space-y-2">
+                              <input
+                                type="range"
+                                min="0"
+                                max={Math.max(0, getTotalDuration() - 15)}
+                                step="0.1"
+                                value={audioClip.startTime}
+                                onChange={(e) => {
+                                  const startTime = parseFloat(e.target.value);
+                                  const endTime = Math.min(getTotalDuration(), startTime + 15);
+                                  setAudioClip({ startTime, endTime, duration: 15, trackUri: selectedTrack?.uri || '' });
+                                  console.log('🎚️ Audio clip changed:', { startTime, endTime });
+                                }}
+                                onMouseUp={() => {
+                                  console.log('🎚️ Slider released, starting playback at:', audioClip.startTime);
+                                  if (user?.spotifyAccessToken && selectedTrack && !selectedTrack.preview_url) {
+                                    playTrack(`spotify:track:${selectedTrack.id}`, audioClip.startTime * 1000, audioClip);
+                                  }
+                                }}
+                                className="w-full"
+                                aria-label="Select audio clip start time"
+                              />
+                              <div className="flex justify-between text-xs text-zinc-500">
+                                <span>0:00</span>
+                                <span>{formatTime(getTotalDuration())}</span>
+                              </div>
+                            </div>
+
+                            <div className="flex space-x-3">
+                              <button
+                                onClick={() => setCreateStep('search')}
+                                className="flex-1 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-white text-sm transition-colors"
+                              >
+                                back
+                              </button>
+                              <button
+                                onClick={() => setCreateStep('image')}
+                                className="flex-1 px-4 py-2 bg-white text-black rounded-lg text-sm font-medium hover:bg-zinc-200 transition-colors"
+                              >
+                                next
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Step 3: Upload and Crop Image */}
+                    {createStep === 'image' && selectedTrack && (
+                      <div className="space-y-4">
+                        {/* Song info */}
+                        <div className="flex items-center space-x-3">
+                          <img
+                            src={selectedTrack.album.images[0]?.url}
+                            alt=""
+                            className="w-10 h-10 object-cover rounded-lg"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="font-medium truncate text-white text-sm">{selectedTrack.name}</p>
+                            <p className="text-xs text-zinc-500 truncate">{selectedTrack.artists[0].name}</p>
+                          </div>
+                        </div>
+
+                        {!previewUrl ? (
+                          <div 
+                            onClick={() => fileInputRef.current?.click()}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.currentTarget.classList.add('border-zinc-600', 'bg-black/30');
+                            }}
+                            onDragLeave={(e) => {
+                              e.currentTarget.classList.remove('border-zinc-600', 'bg-black/30');
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              e.currentTarget.classList.remove('border-zinc-600', 'bg-black/30');
+                              const files = e.dataTransfer.files;
+                              if (files.length > 0) {
+                                const file = files[0];
+                                if (file.type.startsWith('image/')) {
+                                  // Handle file directly without synthetic event
+                                  if (file.size > 10 * 1024 * 1024) {
+                                    alert('File size must be less than 10MB');
+                                    return;
+                                  }
+
+                                  setSelectedFile(file);
+                                  
+                                  if (previewUrl) {
+                                    URL.revokeObjectURL(previewUrl);
+                                  }
+                                  
+                                  const url = URL.createObjectURL(file);
+                                  setPreviewUrl(url);
+                                  
+                                  if (imageRef.current) {
+                                    imageRef.current.src = '';
+                                    imageRef.current.onload = null;
+                                  }
+                                  
+                                  const img = new Image();
+                                  img.onload = () => {
+                                    setImageNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+                                    
+                                    const maxWidth = 320;
+                                    const maxHeight = 400;
+                                    const aspectRatio = img.naturalWidth / img.naturalHeight;
+                                    
+                                    let displayWidth, displayHeight;
+                                    if (aspectRatio > maxWidth / maxHeight) {
+                                      displayWidth = maxWidth;
+                                      displayHeight = maxWidth / aspectRatio;
+                                    } else {
+                                      displayHeight = maxHeight;
+                                      displayWidth = maxHeight * aspectRatio;
+                                    }
+                                    
+                                    setImageDisplaySize({ width: displayWidth, height: displayHeight });
+                                    
+                                    const cropSize = Math.min(displayWidth, displayHeight) * 0.8;
+                                    const cropX = (displayWidth - cropSize) / 2;
+                                    const cropY = (displayHeight - cropSize) / 2;
+                                    
+                                    setCropArea({
+                                      x: cropX,
+                                      y: cropY,
+                                      width: cropSize,
+                                      height: cropSize
+                                    });
+
+                                    img.onload = null;
+                                    img.src = '';
+                                  };
+                                  img.src = url;
+                                }
+                              }
+                            }}
+                            className="group w-full h-64 bg-gradient-to-br from-black/20 to-black/40 border-2 border-dashed border-zinc-700 rounded-2xl flex items-center justify-center cursor-pointer hover:border-zinc-600 hover:bg-black/30 transition-all duration-300 relative overflow-hidden"
+                          >
+                            {/* Animated background pattern */}
+                            <div className="absolute inset-0 opacity-5">
+                              <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent transform -skew-x-12 group-hover:translate-x-full transition-transform duration-1000 ease-out"></div>
+                            </div>
+                            
+                            <div className="text-center relative z-10">
+                              <div className="mb-4">
+                                <div className="inline-flex items-center justify-center w-16 h-16 bg-zinc-800/80 rounded-2xl group-hover:bg-zinc-700/80 transition-colors duration-300">
+                                  <PhotoIcon className="w-8 h-8 text-zinc-400 group-hover:text-zinc-300 transition-colors duration-300" />
+                                </div>
+                              </div>
+                              <h3 className="text-white font-medium mb-2 group-hover:text-zinc-100 transition-colors">
+                                Choose your cover image
+                              </h3>
+                              <p className="text-zinc-500 text-sm mb-3 group-hover:text-zinc-400 transition-colors">
+                                Drag & drop or click to browse
+                              </p>
+                              <div className="flex items-center justify-center space-x-4 text-xs text-zinc-600">
+                                <span className="flex items-center space-x-1">
+                                  <div className="w-1.5 h-1.5 bg-green-500 rounded-full"></div>
+                                  <span>JPG, PNG</span>
+                                </span>
+                                <span className="flex items-center space-x-1">
+                                  <div className="w-1.5 h-1.5 bg-blue-500 rounded-full"></div>
+                                  <span>Max 10MB</span>
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-4">
+                            {/* Image preview with enhanced crop overlay */}
+                            <div className="bg-black/20 rounded-2xl p-4">
+                              <div 
+                                ref={containerRef}
+                                className="relative mx-auto bg-black/40 rounded-xl overflow-hidden select-none shadow-2xl"
+                                style={{
+                                  width: imageDisplaySize.width,
+                                  height: imageDisplaySize.height
+                                }}
+                                onMouseMove={handleCropMouseMove}
+                                onMouseUp={handleCropMouseUp}
+                                onMouseLeave={handleCropMouseUp}
+                              >
+                                <img
+                                  ref={imageRef}
+                                  src={previewUrl}
+                                  alt=""
+                                  className="w-full h-full object-contain pointer-events-none"
+                                  draggable={false}
+                                />
+                                
+                                {/* Enhanced crop overlay */}
+                                <div className="absolute inset-0">
+                                  {/* Dark overlay outside crop area with better opacity */}
+                                  <div 
+                                    className="absolute inset-0 bg-black/70 backdrop-blur-[1px]"
+                                    style={{
+                                      clipPath: `polygon(0 0, 0 100%, ${cropArea.x}px 100%, ${cropArea.x}px ${cropArea.y}px, ${cropArea.x + cropArea.width}px ${cropArea.y}px, ${cropArea.x + cropArea.width}px ${cropArea.y + cropArea.height}px, ${cropArea.x}px ${cropArea.y + cropArea.height}px, ${cropArea.x}px 100%, 100% 100%, 100% 0)`
+                                    }}
+                                  />
+                                  
+                                  {/* Crop selection box with improved styling */}
+                                  <div
+                                    className="absolute border-2 border-white/90 cursor-move shadow-lg"
+                                    style={{
+                                      left: cropArea.x,
+                                      top: cropArea.y,
+                                      width: cropArea.width,
+                                      height: cropArea.height,
+                                      boxShadow: '0 0 0 1px rgba(0,0,0,0.5), 0 4px 20px rgba(0,0,0,0.3)'
+                                    }}
+                                    onMouseDown={(e) => handleCropMouseDown(e, 'move')}
+                                  >
+                                    {/* Grid lines for better composition */}
+                                    <div className="absolute inset-0 opacity-30">
+                                      <div className="absolute w-full h-px bg-white top-1/3"></div>
+                                      <div className="absolute w-full h-px bg-white top-2/3"></div>
+                                      <div className="absolute h-full w-px bg-white left-1/3"></div>
+                                      <div className="absolute h-full w-px bg-white left-2/3"></div>
+                                    </div>
+                                    
+                                    {/* Enhanced corner handles */}
+                                    <div 
+                                      className="absolute w-4 h-4 bg-white border-2 border-black/50 rounded-full -top-2 -left-2 cursor-nw-resize shadow-lg hover:bg-zinc-100 transition-colors"
+                                      onMouseDown={(e) => handleCropMouseDown(e, 'nw')}
+                                    />
+                                    <div 
+                                      className="absolute w-4 h-4 bg-white border-2 border-black/50 rounded-full -top-2 -right-2 cursor-ne-resize shadow-lg hover:bg-zinc-100 transition-colors"
+                                      onMouseDown={(e) => handleCropMouseDown(e, 'ne')}
+                                    />
+                                    <div 
+                                      className="absolute w-4 h-4 bg-white border-2 border-black/50 rounded-full -bottom-2 -left-2 cursor-sw-resize shadow-lg hover:bg-zinc-100 transition-colors"
+                                      onMouseDown={(e) => handleCropMouseDown(e, 'sw')}
+                                    />
+                                    <div 
+                                      className="absolute w-4 h-4 bg-white border-2 border-black/50 rounded-full -bottom-2 -right-2 cursor-se-resize shadow-lg hover:bg-zinc-100 transition-colors"
+                                      onMouseDown={(e) => handleCropMouseDown(e, 'se')}
+                                    />
+                                  </div>
+                                </div>
+                                
+                                {/* Hidden canvas for export */}
+                                <canvas ref={canvasRef} className="hidden" />
+                              </div>
+                            </div>
+                            
+                            {/* Enhanced crop controls */}
+                            <div className="flex items-center justify-between bg-black/20 rounded-xl p-3">
+                              <div className="text-xs text-zinc-500">
+                                Drag to reposition • Resize with corners
+                              </div>
+                              <div className="flex items-center space-x-2">
+                                <button
+                                  onClick={resetCrop}
+                                  className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-xs text-zinc-300 hover:text-white transition-all duration-200 flex items-center space-x-1"
+                                >
+                                  <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                  </svg>
+                                  <span>Reset</span>
+                                </button>
+                                <button
+                                  onClick={() => fileInputRef.current?.click()}
+                                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-lg text-xs text-zinc-300 hover:text-white transition-all duration-200 flex items-center space-x-1"
+                                >
+                                  <PhotoIcon className="w-3 h-3" />
+                                  <span>Change</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                        
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/*"
+                          onChange={handleFileSelect}
+                          className="hidden"
+                          aria-label="Upload cover image"
+                        />
+
+                        {/* Optional description */}
+                        <textarea
+                          value={coverDescription}
+                          onChange={(e) => setCoverDescription(e.target.value)}
+                          placeholder="say something... (optional)"
+                          className="w-full h-16 bg-black/20 border border-zinc-800 rounded-xl px-3 py-3 text-sm placeholder:text-zinc-600 focus:outline-none focus:border-zinc-700 resize-none"
+                        />
+
+                        {/* Action buttons */}
+                        <div className="flex space-x-3">
+                          <button
+                            onClick={() => setCreateStep('audio')}
+                            className="flex-1 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-white text-sm transition-colors"
+                          >
+                            back
+                          </button>
+                          <button
+                            onClick={handleSubmitCover}
+                            disabled={!selectedFile || isSubmittingCover}
+                            className="flex-1 px-4 py-2 bg-white text-black rounded-lg text-sm font-medium hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {isSubmittingCover ? 'sharing...' : 'share'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </Dialog.Panel>
+              </Transition.Child>
+            </div>
+          </div>
+        </Dialog>
+      </Transition>
 
       {/* Spotify Modal */}
       <Transition appear show={isSpotifyModalOpen} as={Fragment}>
