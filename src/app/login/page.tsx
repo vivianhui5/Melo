@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { MusicalNoteIcon } from '@heroicons/react/24/solid';
-import { collection, query, where, getDocs, addDoc } from 'firebase/firestore';
+import { collection, query, where, getDocs, addDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
 interface User {
@@ -66,7 +66,13 @@ export default function Login() {
           createdAt: new Date().toISOString()
         };
 
-        await addDoc(usersRef, newUser);
+        const userRef = doc(db, 'users', username);
+        await setDoc(userRef, {
+          username: username,
+          password: password,
+          phoneNumber: phoneNumber,
+          createdAt: new Date().toISOString(),
+        });
 
         // Store current user in localStorage for session management
         localStorage.setItem('user', JSON.stringify({

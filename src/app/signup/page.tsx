@@ -31,7 +31,8 @@ export default function Signup() {
       }
 
       // Add new user to Firestore
-      const docRef = await addDoc(collection(db, 'users'), {
+      const userRef = doc(db, 'users', formData.username);
+      await setDoc(userRef, {
         username: formData.username,
         password: formData.password,
         phoneNumber: formData.phoneNumber,
@@ -40,7 +41,7 @@ export default function Signup() {
 
       // Get the created user data
       const newUser = {
-        id: docRef.id,
+        id: userRef.id,
         username: formData.username,
         phoneNumber: formData.phoneNumber,
         createdAt: new Date().toISOString(),
