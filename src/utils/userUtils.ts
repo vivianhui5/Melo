@@ -59,15 +59,4 @@ export const getUserByUid = async (uid: string): Promise<User | null> => {
     console.error('Error getting user by UID:', error);
     return null;
   }
-};
-
-// Deprecated - Firebase Auth handles user data now
-export const updateUserData = (userData: User) => {
-  console.warn('updateUserData is deprecated - use Firebase Auth context instead');
-};
-
-// Deprecated - Firebase Auth handles user data now
-export const getUserData = (): User | null => {
-  console.warn('getUserData is deprecated - use Firebase Auth context instead');
-  return null;
 }; 

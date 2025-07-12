@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { collection, addDoc, query, where, getDocs, deleteDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { getUserByUsername, getUidFromUsername } from '@/utils/userUtils';
+import { getUidFromUsername } from '@/utils/userUtils';
 
 // Get friends list or search for users
 export async function GET(request: Request) {
@@ -129,6 +129,7 @@ export async function POST(request: Request) {
       recipient: recipientUsername,
       senderId: senderUid,
       sender: senderUsername,
+      friendshipId: docRef.id, // Add the friendship ID to the notification
       message: `${senderUsername} sent you a friend request`,
       status: 'unread',
       createdAt: new Date()

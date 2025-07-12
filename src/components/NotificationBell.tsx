@@ -22,6 +22,7 @@ interface Props {
 export default function NotificationBell({ onFriendsUpdate }: Props) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const { user } = useAuthContext();
 
   useEffect(() => {
@@ -29,13 +30,33 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
       if (!user) return;
 
       try {
-        const response = await fetch(`/api/notifications?uid=${user.uid}`);
+        console.log('🔔 Fetching notifications for user:', user.uid);
+        const url = `/api/notifications?uid=${user.uid}`;
+        console.log('🔔 Request URL:', url);
+        
+        const response = await fetch(url, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        });
+        
+        console.log('🔔 Response status:', response.status);
+        console.log('🔔 Response ok:', response.ok);
+        
         if (response.ok) {
           const data = await response.json();
+          console.log('🔔 Notifications data:', data);
           setNotifications(data);
+          setFetchError(null);
+        } else {
+          const errorText = await response.text();
+          console.error('🔔 Response error:', response.status, errorText);
+          setFetchError(`HTTP ${response.status}: ${errorText}`);
         }
       } catch (error) {
-        console.error('Error fetching notifications:', error);
+        console.error('🔔 Fetch error:', error);
+        setFetchError(error instanceof Error ? error.message : 'Unknown error');
       }
     };
 
@@ -155,6 +176,9 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
                   </Dialog.Title>
 
                   <div className="space-y-4">
+                    {fetchError && (
+                      <p className="text-red-500 text-center py-4">{fetchError}</p>
+                    )}
                     {notifications.length === 0 ? (
                       <p className="text-zinc-500 text-center py-4">no new notifications</p>
                     ) : (
