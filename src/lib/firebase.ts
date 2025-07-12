@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getFirestore, enableIndexedDbPersistence } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
+import { getAuth } from 'firebase/auth';
 
 const firebaseConfig = {
   apiKey: "AIzaSyAykLdsg4nu8ddEfhdN_-H4gaB3fecDxTk",
@@ -21,11 +22,12 @@ const db = getFirestore(app);
 // Initialize Storage
 const storage = getStorage(app);
 
-// CRITICAL FIX: Limit Firebase cache to prevent memory explosion
+// Initialize Auth
+const auth = getAuth(app);
+
+// Enable offline persistence for Firestore
 if (typeof window !== 'undefined') {
-  enableIndexedDbPersistence(db, {
-    cacheSizeBytes: 40 * 1024 * 1024, // Limit to 40MB
-  }).catch((err: { code: string }) => {
+  enableIndexedDbPersistence(db).catch((err) => {
     if (err.code === 'failed-precondition') {
       console.log('Persistence failed - multiple tabs');
     } else if (err.code === 'unimplemented') {
@@ -34,4 +36,4 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export { app, db, storage }; 
+export { app, db, storage, auth }; 

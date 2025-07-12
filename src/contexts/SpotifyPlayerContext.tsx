@@ -8,6 +8,7 @@ interface SpotifyPlayerContextType {
   player: unknown;
   deviceId: string | null;
   isReady: boolean;
+  isFullyReady: boolean; // Add this for complete readiness check
   currentState: unknown;
   isPlaying: boolean;
   position: number;

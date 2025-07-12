@@ -8,9 +8,10 @@ const REDIRECT_URI = process.env.NODE_ENV === 'production'
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const username = searchParams.get('username');
+  const uid = searchParams.get('uid');
   
-  if (!username) {
-    return NextResponse.json({ error: 'Username is required' }, { status: 400 });
+  if (!username && !uid) {
+    return NextResponse.json({ error: 'User identifier is required' }, { status: 400 });
   }
 
   const scopes = [
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
     'user-modify-playback-state'
   ].join(' ');
 
-  const state = btoa(JSON.stringify({ username }));
+  const state = btoa(JSON.stringify({ username, uid }));
 
   const authUrl = new URL('https://accounts.spotify.com/authorize');
   authUrl.searchParams.append('response_type', 'code');

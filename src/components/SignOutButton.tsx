@@ -2,12 +2,14 @@
 
 import { ArrowRightOnRectangleIcon } from '@heroicons/react/24/outline';
 import { useRouter } from 'next/navigation';
+import { useAuthContext } from './AuthProvider';
 
 export default function SignOutButton() {
   const router = useRouter();
+  const { logout } = useAuthContext();
 
-  const handleSignOut = () => {
-    localStorage.removeItem('user');
+  const handleSignOut = async () => {
+    await logout();
     router.push('/login');
   };
 

@@ -13,24 +13,32 @@ const BASE_URL = process.env.NODE_ENV === 'production'
   : 'http://127.0.0.1:3000';
 
 export async function GET(request: NextRequest) {
+  console.log('🎵 Spotify callback received:', request.url);
+  
   const { searchParams } = new URL(request.url);
   const code = searchParams.get('code');
   const state = searchParams.get('state');
   const error = searchParams.get('error');
 
+  console.log('🎵 Callback parameters:', { code: !!code, state: !!state, error });
+
   if (error) {
+    console.error('🎵 Spotify authorization error:', error);
     return NextResponse.redirect(`${BASE_URL}/profile?spotify_error=${encodeURIComponent(error)}`);
   }
 
   if (!code || !state) {
+    console.error('🎵 Missing required parameters:', { code: !!code, state: !!state });
     return NextResponse.redirect(`${BASE_URL}/profile?spotify_error=missing_parameters`);
   }
 
   try {
-    // Decode state to get username
-    const { username } = JSON.parse(atob(state));
+    // Decode state to get user identifier
+    const { username, uid } = JSON.parse(atob(state));
+    console.log('🎵 Processing callback for user:', { username, uid });
 
     // Exchange authorization code for access token
+    console.log('🎵 Exchanging code for token...');
     const tokenResponse = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
       headers: {
@@ -46,13 +54,15 @@ export async function GET(request: NextRequest) {
 
     if (!tokenResponse.ok) {
       const errorData = await tokenResponse.text();
-      console.error('Token exchange failed:', errorData);
+      console.error('🎵 Token exchange failed:', errorData);
       throw new Error('Failed to exchange code for token');
     }
 
     const tokenData = await tokenResponse.json();
+    console.log('🎵 Token exchange successful, expires in:', tokenData.expires_in);
 
     // Get user profile from Spotify
+    console.log('🎵 Fetching Spotify profile...');
     const profileResponse = await fetch('https://api.spotify.com/v1/me', {
       headers: {
         'Authorization': `Bearer ${tokenData.access_token}`
@@ -61,14 +71,19 @@ export async function GET(request: NextRequest) {
 
     if (!profileResponse.ok) {
       const errorData = await profileResponse.text();
-      console.error('Profile fetch failed:', errorData);
+      console.error('🎵 Profile fetch failed:', errorData);
       throw new Error('Failed to fetch Spotify profile');
     }
 
     const profileData = await profileResponse.json();
+    console.log('🎵 Spotify profile fetched:', { 
+      id: profileData.id, 
+      display_name: profileData.display_name,
+      has_image: !!profileData.images?.[0]?.url
+    });
 
-    // Check if user document exists, create or update accordingly
-    const userRef = doc(db, 'users', username);
+    // Use UID if provided, otherwise fall back to username for legacy support
+    const userRef = doc(db, 'users', uid || username);
     const userDoc = await getDoc(userRef);
     
     const spotifyData = {
@@ -77,24 +92,30 @@ export async function GET(request: NextRequest) {
       spotifyImage: profileData.images?.[0]?.url || null,
       spotifyAccessToken: tokenData.access_token,
       spotifyRefreshToken: tokenData.refresh_token,
-      spotifyConnectedAt: new Date().toISOString()
+      spotifyConnectedAt: new Date().toISOString(),
+      isSpotifyConnected: true // ✅ This was missing!
     };
 
+    console.log('🎵 Updating user document with Spotify data...');
     if (userDoc.exists()) {
       // Update existing document
       await updateDoc(userRef, spotifyData);
+      console.log('🎵 User document updated successfully');
     } else {
       // Create new document with basic user info + Spotify data
       await setDoc(userRef, {
         username: username,
+        uid: uid,
         createdAt: new Date().toISOString(),
         ...spotifyData
       });
+      console.log('🎵 New user document created successfully');
     }
 
+    console.log('🎵 Redirecting to profile with success...');
     return NextResponse.redirect(`${BASE_URL}/profile?spotify_success=true`);
   } catch (error) {
-    console.error('Spotify callback error:', error);
+    console.error('🎵 Spotify callback error:', error);
     return NextResponse.redirect(`${BASE_URL}/profile?spotify_error=connection_failed`);
   }
 } 

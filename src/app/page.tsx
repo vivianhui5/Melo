@@ -12,14 +12,7 @@ import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import ReviewCard from '@/components/ReviewCard';
 import { Review, Cover } from '@/types';
-
-interface User {
-  username: string;
-  phoneNumber: string;
-  createdAt: string;
-  spotifyId?: string;
-  spotifyAccessToken?: string;
-}
+import { useAuthContext } from '@/components/AuthProvider';
 
 interface SpotifyPlayerState {
   paused: boolean;
@@ -144,7 +137,7 @@ const setCachedData = (cacheKey: string, data: PersonalizedTrack[], username: st
 };
 
 export default function Home() {
-  const [user, setUser] = useState<User | null>(null);
+  const { user } = useAuthContext();
   const [activeTab, setActiveTab] = useState<'for you' | 'friends'>('for you');
   const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
   const [selectedTrack, setSelectedTrack] = useState<Track | null>(null);
@@ -352,19 +345,8 @@ export default function Home() {
   }, [stopAllPlayback]);
 
   useEffect(() => {
-    const initializeUser = async () => {
-      const userStr = localStorage.getItem('user');
-      if (userStr) {
-        const userData = JSON.parse(userStr);
-        setUser(userData);
-        
-        // Refresh user data to get latest Spotify token
-        await refreshUserData(userData.username);
-      }
-    };
-
-    initializeUser();
-
+    // Remove localStorage user initialization since we're using Firebase Auth
+    
     // Get Spotify access token
     const getSpotifyToken = async () => {
       const clientId = '5ef635a25d934d2893aabe08fe2216f4';
@@ -390,27 +372,7 @@ export default function Home() {
     getSpotifyToken();
   }, []);
 
-  // Refresh user data to get latest Spotify token
-  const refreshUserData = async (username: string) => {
-    try {
-      console.log('Refreshing user data for:', username);
-      const response = await fetch(`/api/users/${username}?includeTokens=true`);
-      if (response.ok) {
-        const latestUserData = await response.json();
-        console.log('Updated user data:', {
-          username: latestUserData.username,
-          hasSpotifyToken: !!latestUserData.spotifyAccessToken,
-          spotifyId: latestUserData.spotifyId
-        });
-        setUser(latestUserData);
-        localStorage.setItem('user', JSON.stringify(latestUserData));
-      } else {
-        console.error('Failed to refresh user data:', response.status);
-      }
-    } catch (error) {
-      console.error('Error refreshing user data:', error);
-    }
-  };
+  // Remove the refreshUserData function since we're using Firebase Auth
 
   // Fetch personalized Spotify recommendations with caching
   useEffect(() => {

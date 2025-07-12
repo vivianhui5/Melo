@@ -1,134 +1,145 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { MusicalNoteIcon } from '@heroicons/react/24/solid';
-import { collection, query, where, getDocs, addDoc, doc, getDoc, setDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
-
-interface User {
-  username: string;
-  phoneNumber?: string;
-  password: string;
-  createdAt: string;
-}
+import { MusicalNoteIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/solid';
+import { useAuth } from '@/hooks/useAuth';
 
 export default function Login() {
   const [isLogin, setIsLogin] = useState(true);
+  const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const router = useRouter();
+  
+  const { user, loading, error, signIn, signUp } = useAuth();
+
+  // Redirect if already logged in
+  useEffect(() => {
+    if (user && !loading) {
+      router.push('/');
+    }
+  }, [user, loading, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setIsSubmitting(true);
 
     try {
-      const usersRef = collection(db, 'users');
-      const q = query(usersRef, where('username', '==', username));
-      const querySnapshot = await getDocs(q);
-      const existingUser = querySnapshot.docs[0]?.data() as User | undefined;
-
       if (isLogin) {
-        // Login flow
-        if (!existingUser || existingUser.password !== password) {
-          setError('Invalid username or password');
-          return;
+        const result = await signIn(email, password);
+        if (result.success) {
+          router.push('/');
         }
-
-        // Store current user in localStorage for session management
-        localStorage.setItem('user', JSON.stringify({
-          username,
-          phoneNumber: existingUser.phoneNumber,
-          createdAt: existingUser.createdAt
-        }));
       } else {
-        // Sign up flow
-        if (existingUser) {
-          setError('Username already taken');
-          return;
+        // Validate inputs for signup
+        if (!username.trim()) {
+          throw new Error('Username is required');
         }
-
-        // Validate phone number format
-        const phoneRegex = /^\+?[\d\s-]{10,}$/;
-        if (!phoneRegex.test(phoneNumber)) {
-          setError('Please enter a valid phone number');
-          return;
+        if (username.length < 3) {
+          throw new Error('Username must be at least 3 characters');
         }
-
-        // Add new user to Firestore
-        const newUser: User = {
-          username,
-          phoneNumber,
-          password,
-          createdAt: new Date().toISOString()
-        };
-
-        const userRef = doc(db, 'users', username);
-        await setDoc(userRef, {
-          username: username,
-          password: password,
-          phoneNumber: phoneNumber,
-          createdAt: new Date().toISOString(),
-        });
-
-        // Store current user in localStorage for session management
-        localStorage.setItem('user', JSON.stringify({
-          username,
-          phoneNumber,
-          createdAt: newUser.createdAt
-        }));
+        if (password.length < 6) {
+          throw new Error('Password must be at least 6 characters');
+        }
+        
+        const result = await signUp(email, password, username, phoneNumber);
+        if (result.success) {
+          router.push('/');
+        }
       }
-      
-      router.push('/');
-    } catch (error) {
-      console.error('Error:', error);
-      setError('Something went wrong');
+    } catch (err: unknown) {
+      console.error('Auth error:', err);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  return (
-    <div className="min-h-screen bg-zinc-900 flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        {/* Logo */}
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 bg-white/5 rounded-2xl flex items-center justify-center mb-4">
-            <MusicalNoteIcon className="w-10 h-10 text-white" />
-          </div>
-          <h1 className="text-3xl font-light text-white tracking-tight">melo</h1>
-          <p className="text-zinc-400 mt-2 text-center">
-            {isLogin ? 'welcome back!' : 'join the community'}
-          </p>
-        </div>
+  const getPasswordStrength = (password: string) => {
+    if (password.length < 6) return { strength: 'weak', color: 'text-red-400' };
+    if (password.length < 10) return { strength: 'medium', color: 'text-yellow-400' };
+    return { strength: 'strong', color: 'text-green-400' };
+  };
 
-        {/* Form */}
-        <div className="bg-black/20 p-8 rounded-2xl backdrop-blur-xl">
+  // Show loading state
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-zinc-900 flex items-center justify-center">
+        <div className="text-white">Loading...</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
+      <div className="flex min-h-screen items-center justify-center px-4">
+        <div className="w-full max-w-md space-y-8">
+          {/* Header */}
+          <div className="text-center">
+            <div className="flex justify-center mb-6">
+              <div className="w-16 h-16 bg-gradient-to-br from-purple-500 to-pink-500 rounded-2xl flex items-center justify-center">
+                <MusicalNoteIcon className="w-8 h-8 text-white" />
+              </div>
+            </div>
+            <h2 className="text-3xl font-light text-white mb-2">
+              {isLogin ? 'welcome back' : 'join melo'}
+            </h2>
+            <p className="text-zinc-500">
+              {isLogin ? 'sign in to your account' : 'create your account to get started'}
+            </p>
+          </div>
+
+          {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-6">
+            {/* Email */}
             <div>
-              <label htmlFor="username" className="block text-sm font-light text-zinc-400 mb-2">
-                username
+              <label htmlFor="email" className="block text-sm font-light text-zinc-400 mb-2">
+                email address
               </label>
               <input
-                id="username"
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 className="w-full bg-black/20 border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/20 transition-colors"
-                placeholder="enter your username"
+                placeholder="your@email.com"
                 required
-                minLength={3}
-                maxLength={20}
-                pattern="[a-zA-Z0-9_]+"
-                title="Username can only contain letters, numbers, and underscores"
+                disabled={isSubmitting}
               />
             </div>
 
+            {/* Username (signup only) */}
+            {!isLogin && (
+              <div>
+                <label htmlFor="username" className="block text-sm font-light text-zinc-400 mb-2">
+                  username
+                </label>
+                <input
+                  id="username"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                  className="w-full bg-black/20 border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/20 transition-colors"
+                  placeholder="choose a username"
+                  required={!isLogin}
+                  minLength={3}
+                  maxLength={20}
+                  disabled={isSubmitting}
+                />
+                {username && username.length < 3 && (
+                  <p className="text-red-400 text-xs mt-1">Username must be at least 3 characters</p>
+                )}
+              </div>
+            )}
+
+            {/* Phone Number (signup only) */}
             {!isLogin && (
               <div>
                 <label htmlFor="phone" className="block text-sm font-light text-zinc-400 mb-2">
-                  phone number
+                  phone number <span className="text-zinc-600">(optional)</span>
                 </label>
                 <input
                   id="phone"
@@ -137,62 +148,105 @@ export default function Login() {
                   onChange={(e) => setPhoneNumber(e.target.value)}
                   className="w-full bg-black/20 border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/20 transition-colors"
                   placeholder="+1 234 567 8900"
-                  required={!isLogin}
+                  disabled={isSubmitting}
                 />
               </div>
             )}
 
+            {/* Password */}
             <div>
               <label htmlFor="password" className="block text-sm font-light text-zinc-400 mb-2">
                 password
               </label>
-              <input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-black/20 border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/20 transition-colors"
-                placeholder="enter your password"
-                required
-                minLength={6}
-              />
+              <div className="relative">
+                <input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full bg-black/20 border border-white/10 rounded-lg px-4 py-3 pr-12 text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/20 transition-colors"
+                  placeholder="enter your password"
+                  required
+                  minLength={6}
+                  disabled={isSubmitting}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 transform -translate-y-1/2 text-zinc-500 hover:text-zinc-300 transition-colors"
+                  disabled={isSubmitting}
+                >
+                  {showPassword ? (
+                    <EyeSlashIcon className="w-5 h-5" />
+                  ) : (
+                    <EyeIcon className="w-5 h-5" />
+                  )}
+                </button>
+              </div>
+              {!isLogin && password && (
+                <div className="mt-2">
+                  <div className="flex items-center space-x-2">
+                    <div className="flex-1 bg-black/20 rounded-full h-1">
+                      <div
+                        className={`h-1 rounded-full transition-all duration-300 ${
+                          password.length < 6 ? 'bg-red-400 w-1/3' :
+                          password.length < 10 ? 'bg-yellow-400 w-2/3' :
+                          'bg-green-400 w-full'
+                        }`}
+                      />
+                    </div>
+                    <span className={`text-xs ${getPasswordStrength(password).color}`}>
+                      {getPasswordStrength(password).strength}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
+            {/* Error Message */}
             {error && (
-              <p className="text-red-400 text-sm">{error}</p>
+              <div className="bg-red-900/20 border border-red-500/20 rounded-lg p-3">
+                <p className="text-red-400 text-sm">{error}</p>
+              </div>
             )}
 
+            {/* Submit Button */}
             <button
               type="submit"
-              className="w-full bg-white/5 hover:bg-white/10 text-white font-light py-3 rounded-lg transition-colors"
+              disabled={isSubmitting}
+              className="w-full bg-white/5 hover:bg-white/10 disabled:bg-white/5 disabled:opacity-50 text-white font-light py-3 rounded-lg transition-colors disabled:cursor-not-allowed"
             >
-              {isLogin ? 'sign in' : 'create account'}
+              {isSubmitting ? (
+                <div className="flex items-center justify-center space-x-2">
+                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  <span>{isLogin ? 'signing in...' : 'creating account...'}</span>
+                </div>
+              ) : (
+                isLogin ? 'sign in' : 'create account'
+              )}
             </button>
+
+            {/* Toggle Mode */}
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => setIsLogin(!isLogin)}
+                className="text-zinc-500 hover:text-white transition-colors text-sm"
+                disabled={isSubmitting}
+              >
+                {isLogin ? "don't have an account? sign up" : 'already have an account? sign in'}
+              </button>
+            </div>
           </form>
 
-          <div className="mt-6 text-center">
-            <button
-              onClick={() => {
-                setIsLogin(!isLogin);
-                setError('');
-                setPhoneNumber('');
-                setPassword('');
-              }}
-              className="text-zinc-400 hover:text-white text-sm transition-colors"
-            >
-              {isLogin ? 'need an account? sign up' : 'already have an account? sign in'}
-            </button>
+          {/* Security Notice */}
+          <div className="text-center">
+            <p className="text-xs text-zinc-600">
+              🔒 Your data is protected with Firebase Authentication
+            </p>
           </div>
         </div>
-
-        {/* Footer */}
-        <p className="text-zinc-600 text-sm text-center mt-8">
-          by continuing, you agree to our terms of service and privacy policy
-        </p>
       </div>
-
-      {/* Background Gradient */}
-      <div className="fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-zinc-900 via-zinc-900 to-black"></div>
     </div>
   );
 } 

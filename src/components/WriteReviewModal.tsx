@@ -5,6 +5,7 @@ import { Dialog, Transition } from '@headlessui/react';
 import { StarIcon, MagnifyingGlassIcon } from '@heroicons/react/24/solid';
 import { useDebounce } from 'use-debounce';
 import { Review } from '@/types';
+import { useAuthContext } from './AuthProvider';
 
 interface SpotifyTrack {
   id: string;
@@ -44,7 +45,7 @@ export default function WriteReviewModal({
   onReviewSubmitted,
   onTrackSelect 
 }: WriteReviewModalProps) {
-  const [user, setUser] = useState<{ username: string } | null>(null);
+  const { user } = useAuthContext();
   const [step, setStep] = useState<'search' | 'review'>('search');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery] = useDebounce(searchQuery, 500);
@@ -55,13 +56,6 @@ export default function WriteReviewModal({
   const [comment, setComment] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [accessToken, setAccessToken] = useState('');
-
-  useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
-  }, []);
 
   // Get Spotify access token
   useEffect(() => {
@@ -170,37 +164,36 @@ export default function WriteReviewModal({
   };
 
   const handleSubmitReview = async () => {
-    if (!selectedTrack || !user || rating === 0) return;
+    if (!user || !selectedTrack || rating === 0) return;
 
     setIsSubmitting(true);
 
     try {
-      const reviewData = {
-        username: user.username,
-        trackId: selectedTrack.id,
-        trackName: selectedTrack.name,
-        artistName: selectedTrack.artists[0].name,
-        albumName: selectedTrack.album.name,
-        albumImage: selectedTrack.album.images[0]?.url || '',
-        rating: rating,
-        comment: comment
-      };
-
       const response = await fetch('/api/reviews', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(reviewData)
+        body: JSON.stringify({
+          uid: user.uid,
+          username: user.username,
+          trackId: selectedTrack.id,
+          trackName: selectedTrack.name,
+          artistName: selectedTrack.artists[0].name,
+          albumName: selectedTrack.album.name,
+          albumImage: selectedTrack.album.images[0]?.url,
+          rating,
+          comment
+        })
       });
 
-      if (!response.ok) {
+      if (response.ok) {
+        onReviewSubmitted?.(); // Callback to refresh reviews
+        onClose();
+        resetForm();
+      } else {
         throw new Error('Failed to submit review');
       }
-
-      resetForm();
-      onClose();
-      onReviewSubmitted?.(); // Callback to refresh reviews
     } catch (error) {
       console.error('Error submitting review:', error);
       alert('Failed to submit review. Please try again.');

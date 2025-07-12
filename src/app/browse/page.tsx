@@ -7,6 +7,7 @@ import { Cover } from '@/types';
 import { useAllCovers } from '@/hooks/useAllCovers';
 import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
 import CoverCard from '@/components/CoverCard';
+import { useAuthContext } from '@/components/AuthProvider';
 
 interface SearchResult {
   id: string;
@@ -16,12 +17,6 @@ interface SearchResult {
   caption: string;
   similarity: number;
   matchedText: string;
-}
-
-interface User {
-  username: string;
-  spotifyAccessToken?: string;
-  spotifyId?: string;
 }
 
 // Custom hook for masonry layout with left-to-right ordering
@@ -62,7 +57,7 @@ function useMasonryLayout(items: Cover[], columnWidth: number = 280, gap: number
 }
 
 export default function BrowsePage() {
-  const [user, setUser] = useState<User | null>(null);
+  const { user } = useAuthContext();
   // Remove manual covers state - now handled by useAllCovers hook
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -103,16 +98,6 @@ export default function BrowsePage() {
       document.removeEventListener('click', handleLinkClick);
     };
   }, [stopAllPlayback]);
-
-  // Get user data on component mount
-  useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
-  }, []);
-
-  // Remove the manual fetch covers useEffect - now handled by useAllCovers hook
 
   // Perform semantic search when query changes
   useEffect(() => {

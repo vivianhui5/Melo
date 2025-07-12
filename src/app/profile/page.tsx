@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { UserCircleIcon, MagnifyingGlassIcon, MusicalNoteIcon, PhotoIcon, EllipsisVerticalIcon, PencilIcon, TrashIcon, PlusIcon, PlayIcon, PauseIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { StarIcon } from '@heroicons/react/24/solid';
 import { Dialog, Transition } from '@headlessui/react';
@@ -12,9 +12,9 @@ import SignOutButton from '@/components/SignOutButton';
 import CoverCard from '@/components/CoverCard';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { updateUserData } from '@/utils/userUtils';
 import { useCovers } from '@/hooks/useCovers';
 import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
+import { useAuthContext } from '@/components/AuthProvider';
 
 interface Review {
   id: string;
@@ -28,6 +28,7 @@ interface Review {
 }
 
 interface User {
+  uid?: string;
   username: string;
   phoneNumber?: string;
   createdAt: string;
@@ -331,7 +332,10 @@ export default function Profile() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const processedParams = useRef<Set<string>>(new Set());
   
+  // Use Firebase Auth instead of localStorage
+  const { user: authUser, refreshUser } = useAuthContext();
   const [user, setUser] = useState<User | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -345,6 +349,7 @@ export default function Profile() {
   const [searchResults, setSearchResults] = useState<User[]>([]);
   const [spotifyStatus, setSpotifyStatus] = useState<'idle' | 'connecting' | 'disconnecting'>('idle');
   const [spotifyMessage, setSpotifyMessage] = useState<string | null>(null);
+  const [isRefreshingUser, setIsRefreshingUser] = useState(false);
 
   // Use the cached covers hook
   const {
@@ -356,8 +361,9 @@ export default function Profile() {
     updateCover,
     isCreating: isSubmittingCover
   } = useCovers({ 
-    username: user?.username || '', 
-    enabled: !!user?.username && viewMode === 'covers' 
+    username: authUser?.username || '', 
+    uid: authUser?.uid,
+    enabled: !!authUser?.uid && viewMode === 'covers' 
   });
 
   // Cover creation state
@@ -385,6 +391,7 @@ export default function Profile() {
     playTrack, 
     pauseTrack, 
     isReady, 
+    isFullyReady, // Add this for complete readiness check
     isPlaying,
     currentState,
     position,
@@ -399,21 +406,21 @@ export default function Profile() {
 
   // Track when player becomes ready - COPIED FROM COVERCARD
   useEffect(() => {
-    if (isReady && !connectionError) {
-      console.log('🎵 Profile: Spotify player is ready');
+    if (isFullyReady && !connectionError) {
+      console.log('🎵 Profile: Spotify player is fully ready');
       setPlayerInitialized(true);
       setRetryAttempts(0);
     } else if (connectionError) {
       console.log('❌ Profile: Connection error detected:', connectionError);
       setPlayerInitialized(false);
     }
-  }, [isReady, connectionError]);
+  }, [isFullyReady, connectionError]);
 
   // Auto-retry initialization if player isn't ready after a delay - COPIED FROM COVERCARD
   useEffect(() => {
-    if (!isReady && !connectionError && retryAttempts < maxRetryAttempts) {
+    if (!isFullyReady && !connectionError && retryAttempts < maxRetryAttempts) {
       const retryDelay = (retryAttempts + 1) * 2000; // 2s, 4s, 6s delays
-      console.log(`🔄 Profile: Player not ready, scheduling retry ${retryAttempts + 1}/${maxRetryAttempts} in ${retryDelay}ms`);
+      console.log(`🔄 Profile: Player not fully ready, scheduling retry ${retryAttempts + 1}/${maxRetryAttempts} in ${retryDelay}ms`);
       
       const retryTimer = setTimeout(() => {
         console.log(`🔄 Profile: Retry attempt ${retryAttempts + 1}`);
@@ -422,7 +429,7 @@ export default function Profile() {
 
       return () => clearTimeout(retryTimer);
     }
-  }, [isReady, connectionError, retryAttempts, maxRetryAttempts]);
+  }, [isFullyReady, connectionError, retryAttempts, maxRetryAttempts]);
 
   // Add navigation cleanup - only stop playback when actually changing routes
   useEffect(() => {
@@ -456,67 +463,27 @@ export default function Profile() {
   }, [pauseTrack]);
 
   useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      const userData = JSON.parse(userStr);
-      setUser(userData);
+    if (authUser) {
+      setUser(authUser);
       console.log('🔑 Profile page user loaded:', {
-        username: userData.username,
-        isSpotifyConnected: userData.isSpotifyConnected,
-        hasSpotifyToken: !!userData.spotifyAccessToken
+        username: authUser.username,
+        isSpotifyConnected: authUser.isSpotifyConnected,
+        hasSpotifyToken: !!authUser.spotifyAccessToken
       });
-      // Fetch updated user data including Spotify info
-      fetchUserData(userData.username);
-    }
-  }, []);
-
-  // Listen for user updates from other parts of the app
-  useEffect(() => {
-    const handleUserUpdate = () => {
-      const userStr = localStorage.getItem('user');
-      if (userStr) {
-        const userData = JSON.parse(userStr);
-        console.log('🔄 Profile page user updated:', {
-          username: userData.username,
-          isSpotifyConnected: userData.isSpotifyConnected,
-          hasSpotifyToken: !!userData.spotifyAccessToken
-        });
-        setUser(userData);
+      // Only fetch fresh data if we don't have Spotify info or it's stale
+      if (!authUser.spotifyAccessToken && !authUser.isSpotifyConnected) {
+        fetchUserData(authUser.uid);
       }
-    };
+    }
+  }, [authUser?.uid]); // Only depend on UID to prevent infinite loops
 
-    window.addEventListener('userUpdated', handleUserUpdate);
-    return () => window.removeEventListener('userUpdated', handleUserUpdate);
-  }, []);
-
-  useEffect(() => {
-    const spotifySuccess = searchParams.get('spotify_success');
-    const spotifyError = searchParams.get('spotify_error');
+  // Define callback functions first
+  const fetchUserData = useCallback(async (userId: string) => {
+    if (isRefreshingUser) return; // Prevent multiple simultaneous requests
     
-    if (spotifySuccess) {
-      setSpotifyMessage('Spotify account connected successfully!');
-      setTimeout(() => setSpotifyMessage(null), 5000);
-      // Refresh user data only if we have a user and haven't already processed this success
-      if (user?.username) {
-        fetchUserData(user.username);
-        // Clear the URL parameters to prevent re-processing
-        const url = new URL(window.location.href);
-        url.searchParams.delete('spotify_success');
-        window.history.replaceState({}, '', url.toString());
-      }
-    } else if (spotifyError) {
-      setSpotifyMessage('Failed to connect Spotify account. Please try again.');
-      setTimeout(() => setSpotifyMessage(null), 5000);
-      // Clear the URL parameters
-      const url = new URL(window.location.href);
-      url.searchParams.delete('spotify_error');
-      window.history.replaceState({}, '', url.toString());
-    }
-  }, [searchParams.get('spotify_success'), searchParams.get('spotify_error')]);
-
-  const fetchUserData = async (username: string) => {
+    setIsRefreshingUser(true);
     try {
-      const response = await fetch(`/api/users/${username}?includeTokens=true`);
+      const response = await fetch(`/api/users/${userId}?includeTokens=true`);
       if (response.ok) {
         const userData = await response.json();
         console.log('Fetched user data with tokens:', {
@@ -525,16 +492,20 @@ export default function Profile() {
           spotifyId: userData.spotifyId
         });
         setUser(userData);
-        // Update localStorage with fresh data including tokens
-        updateUserData(userData);
+        // Only refresh auth context if we got new Spotify data
+        if (userData.spotifyAccessToken && !authUser?.spotifyAccessToken) {
+          refreshUser();
+        }
       }
     } catch (error) {
       console.error('Error fetching user data:', error);
+    } finally {
+      setIsRefreshingUser(false);
     }
-  };
+  }, [isRefreshingUser, authUser?.spotifyAccessToken, refreshUser]);
 
-  const fetchFriends = async () => {
-    if (!user) return;
+  const fetchFriends = useCallback(async () => {
+    if (!user || !authUser) return;
 
     try {
       console.log('Fetching friends for user:', user.username);
@@ -542,14 +513,17 @@ export default function Profile() {
       const friendsQuery = query(
         friendsRef,
         where('status', '==', 'accepted'),
-        where('participants', 'array-contains', user.username)
+        where('participantIds', 'array-contains', authUser.uid)
       );
 
       const snapshot = await getDocs(friendsQuery);
       const friendsList = snapshot.docs.map(doc => {
         const data = doc.data();
+        // Find the other participant's UID
+        const otherUid = data.participantIds.find((id: string) => id !== authUser.uid);
         return {
-          username: data.participants.find((p: string) => p !== user.username),
+          uid: otherUid,
+          username: data.participants?.find((p: string) => p !== user.username) || 'Unknown',
           status: data.status
         };
       });
@@ -559,26 +533,70 @@ export default function Profile() {
     } catch (error) {
       console.error('Error fetching friends:', error);
     }
-  };
+  }, [user, authUser]);
+
+  // Listen for user updates from other parts of the app
+  useEffect(() => {
+    const handleUserUpdate = () => {
+      if (authUser) {
+        refreshUser();
+      }
+    };
+
+    window.addEventListener('userUpdated', handleUserUpdate);
+    return () => window.removeEventListener('userUpdated', handleUserUpdate);
+  }, [refreshUser]); // Remove authUser dependency to prevent loops
 
   useEffect(() => {
-    fetchFriends();
-  }, [user?.username]);
+    const spotifySuccess = searchParams.get('spotify_success');
+    const spotifyError = searchParams.get('spotify_error');
+    
+    // Create a unique key for this set of parameters
+    const paramKey = `${spotifySuccess || ''}-${spotifyError || ''}`;
+    
+    if (spotifySuccess && !processedParams.current.has(paramKey)) {
+      processedParams.current.add(paramKey);
+      setSpotifyMessage('Spotify account connected successfully!');
+      setTimeout(() => setSpotifyMessage(null), 5000);
+      // Refresh user data only if we have a user and haven't already processed this success
+      if (authUser?.uid) {
+        fetchUserData(authUser.uid);
+        // Clear the URL parameters to prevent re-processing
+        const url = new URL(window.location.href);
+        url.searchParams.delete('spotify_success');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } else if (spotifyError && !processedParams.current.has(paramKey)) {
+      processedParams.current.add(paramKey);
+      setSpotifyMessage('Failed to connect Spotify account. Please try again.');
+      setTimeout(() => setSpotifyMessage(null), 5000);
+      // Clear the URL parameters
+      const url = new URL(window.location.href);
+      url.searchParams.delete('spotify_error');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, [searchParams, authUser?.uid, fetchUserData]); // Use searchParams instead of individual gets
+
+  useEffect(() => {
+    if (user?.username && authUser?.uid) {
+      fetchFriends();
+    }
+  }, [user?.username, authUser?.uid, fetchFriends]); // Add fetchFriends to dependencies
 
   useEffect(() => {
     const fetchData = async () => {
       setIsLoading(true);
       setError(null);
       
-      if (!user?.username) {
+      if (!authUser?.uid) {
         setIsLoading(false);
         return;
       }
 
       try {
         if (viewMode === 'reviews') {
-          // Fetch user's reviews
-          const reviewsResponse = await fetch('/api/reviews?username=' + user.username);
+          // Fetch user's reviews by UID
+          const reviewsResponse = await fetch('/api/reviews?uid=' + authUser.uid);
           if (!reviewsResponse.ok) {
             const errorData = await reviewsResponse.json();
             throw new Error(errorData.details || 'Failed to fetch reviews');
@@ -596,7 +614,7 @@ export default function Profile() {
     };
 
     fetchData();
-  }, [user?.username, viewMode]);
+  }, [authUser?.uid, viewMode]);
 
   const handleSearch = async (query: string) => {
     setSearchQuery(query);
@@ -610,7 +628,7 @@ export default function Profile() {
       const response = await fetch(`/api/friends?search=${query}`);
       if (response.ok) {
         const data = await response.json();
-        setSearchResults(data.filter((u: User) => u.username !== user?.username));
+        setSearchResults(data.filter((u: User) => u.uid !== authUser?.uid));
       }
     } catch (error) {
       console.error('Error searching users:', error);
@@ -619,8 +637,8 @@ export default function Profile() {
     }
   };
 
-  const sendFriendRequest = async (recipient: string) => {
-    if (!user) return;
+  const sendFriendRequest = async (recipientUsername: string) => {
+    if (!authUser) return;
 
     try {
       const response = await fetch('/api/friends', {
@@ -629,8 +647,9 @@ export default function Profile() {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          sender: user.username,
-          recipient
+          senderUid: authUser.uid,
+          senderUsername: authUser.username,
+          recipientUsername
         })
       });
 
@@ -646,13 +665,13 @@ export default function Profile() {
   };
 
   const handleSpotifyConnect = () => {
-    if (!user) return;
+    if (!authUser || spotifyStatus === 'connecting') return; // Prevent multiple connections
     setSpotifyStatus('connecting');
-    window.location.href = `/api/spotify/auth?username=${user.username}`;
+    window.location.href = `/api/spotify/auth?username=${authUser.username}&uid=${authUser.uid}`;
   };
 
   const handleSpotifyDisconnect = async () => {
-    if (!user) return;
+    if (!authUser || spotifyStatus === 'disconnecting') return; // Prevent multiple disconnections
     
     setSpotifyStatus('disconnecting');
     try {
@@ -661,14 +680,14 @@ export default function Profile() {
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ username: user.username })
+        body: JSON.stringify({ uid: authUser.uid })
       });
 
       if (response.ok) {
         setSpotifyMessage('Spotify account disconnected successfully!');
         setTimeout(() => setSpotifyMessage(null), 5000);
         // Refresh user data
-        await fetchUserData(user.username);
+        await fetchUserData(authUser.uid);
       } else {
         throw new Error('Failed to disconnect');
       }
@@ -693,25 +712,28 @@ export default function Profile() {
   };
 
   const handleCoverDelete = async (coverId: string) => {
-    if (!user?.username) return;
+    if (!authUser) return;
     try {
-      await deleteCover({ coverId, username: user.username });
+      await deleteCover({ coverId, uid: authUser.uid });
     } catch (error) {
       console.error('Error deleting cover:', error);
     }
   };
 
   const handleCoverUpdate = async (coverId: string, newDescription: string) => {
+    if (!authUser) return;
     try {
-      await updateCover({ coverId, description: newDescription });
+      await updateCover({ coverId, description: newDescription, uid: authUser.uid });
     } catch (error) {
       console.error('Error updating cover:', error);
     }
   };
 
   const handleReviewDelete = async (reviewId: string) => {
+    if (!authUser) return;
+    
     try {
-      const response = await fetch(`/api/reviews?id=${reviewId}&username=${user?.username}`, {
+      const response = await fetch(`/api/reviews?id=${reviewId}&uid=${authUser.uid}`, {
         method: 'DELETE'
       });
 
@@ -724,13 +746,19 @@ export default function Profile() {
   };
 
   const handleReviewUpdate = async (reviewId: string, newRating: number, newComment: string) => {
+    if (!authUser) return;
+    
     try {
       const response = await fetch(`/api/reviews/${reviewId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ rating: newRating, comment: newComment })
+        body: JSON.stringify({ 
+          uid: authUser.uid,
+          rating: newRating, 
+          comment: newComment 
+        })
       });
 
       if (response.ok) {
@@ -832,10 +860,11 @@ export default function Profile() {
       return;
     }
 
-    // Check if player is ready
-    if (!isReady) {
-      console.log('⚠️ Profile: Player not ready, current state:', {
+    // Check if player is fully ready
+    if (!isFullyReady) {
+      console.log('⚠️ Profile: Player not fully ready, current state:', {
         isReady,
+        isFullyReady,
         connectionError,
         retryAttempts,
         playerInitialized
@@ -879,7 +908,7 @@ export default function Profile() {
       return { disabled: true, icon: 'disabled', title: 'Audio clip not available' };
     }
     
-    if (!isReady) {
+    if (!isFullyReady) {
       if (connectionError) {
         return { disabled: true, icon: 'error', title: `Connection error: ${connectionError}` };
       }
@@ -1091,7 +1120,7 @@ export default function Profile() {
   };
 
   const handleSubmitCover = async () => {
-    if (!selectedTrack || !selectedFile || !user) return;
+    if (!selectedTrack || !selectedFile || !authUser) return;
 
     try {
       // Stop any playing music immediately when starting submission
@@ -1105,7 +1134,8 @@ export default function Profile() {
 
       const formData = new FormData();
       formData.append('file', fileToUpload);
-      formData.append('username', user.username);
+      formData.append('uid', authUser.uid);
+      formData.append('username', authUser.username);
       formData.append('trackId', selectedTrack.id);
       formData.append('trackName', selectedTrack.name);
       formData.append('artistName', selectedTrack.artists[0].name);
@@ -1244,7 +1274,18 @@ export default function Profile() {
     }
   }, [selectedTrack]);
 
-  if (!user) return null;
+  // Show loading state while user data is being fetched or refreshed
+  if (!user || isRefreshingUser) {
+    return (
+      <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
+        <div className="max-w-6xl mx-auto px-4 py-16">
+          <div className="text-center">
+            <div className="text-zinc-500">loading profile...</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-zinc-900 text-zinc-300 selection:bg-white/20 selection:text-white">
@@ -1586,7 +1627,7 @@ export default function Profile() {
                             {/* COPIED EXACT STATUS DISPLAY FROM COVERCARD */}
                             {audioClip && user?.spotifyAccessToken && (
                               <div className="space-y-2">
-                                {!isReady && (
+                                {!isFullyReady && (
                                   <div className="bg-black/80 rounded px-2 py-1 text-xs text-center backdrop-blur-sm">
                                     {connectionError ? (
                                       <span className="text-red-400">Connection error</span>

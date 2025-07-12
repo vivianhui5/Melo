@@ -99,7 +99,6 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
   const [duration, setDuration] = useState(0);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [isInitializing, setIsInitializing] = useState(false);
-  const [lastProvidedToken, setLastProvidedToken] = useState<string>('');
   const [isFullyReady, setIsFullyReady] = useState(false); // New state for complete readiness
   
   // Clip monitoring state
@@ -290,92 +289,17 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
             console.log('Spotify requesting token...');
             
             try {
-              // Always get the latest token from localStorage
-              const userStr = localStorage.getItem('user');
-              if (!userStr) {
-                console.error('❌ No user data found');
+              // Get token from Firebase Auth context instead of localStorage
+              if (!accessToken) {
+                console.error('❌ No access token available from context');
                 cb('');
                 return;
               }
 
-              const userData = JSON.parse(userStr);
-              let currentToken = userData.spotifyAccessToken;
-              
-              if (!currentToken || !userData.spotifyRefreshToken) {
-                console.error('❌ No Spotify tokens available');
-                cb('');
-                return;
-              }
-
-              // If this is the same token we provided before, force a refresh
-              if (currentToken === lastProvidedToken) {
-                console.log('🔄 Same token requested again, forcing refresh...');
-                
-                const refreshResponse = await fetch('/api/spotify/refresh-token', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ 
-                    username: userData.username, 
-                    refreshToken: userData.spotifyRefreshToken 
-                  })
-                });
-
-                if (refreshResponse.ok) {
-                  const refreshData = await refreshResponse.json();
-                  console.log('✅ Token force-refreshed to prevent duplicate');
-                  
-                  // Update localStorage immediately
-                  const updatedUser = {
-                    ...userData,
-                    spotifyAccessToken: refreshData.access_token,
-                    ...(refreshData.refresh_token && { spotifyRefreshToken: refreshData.refresh_token })
-                  };
-                  localStorage.setItem('user', JSON.stringify(updatedUser));
-                  window.dispatchEvent(new CustomEvent('userUpdated'));
-                  
-                  currentToken = refreshData.access_token;
-                }
-              }
-
-              // Test if the token works for Web Playback SDK
-              const testResponse = await fetch('https://api.spotify.com/v1/melody/v1/check_scope?scope=web-playback', {
-                headers: { 'Authorization': `Bearer ${currentToken}` }
-              });
-
-              if (!testResponse.ok && testResponse.status === 401) {
-                console.log('🔄 Token invalid for Web Playback, refreshing...');
-                
-                const refreshResponse = await fetch('/api/spotify/refresh-token', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ 
-                    username: userData.username, 
-                    refreshToken: userData.spotifyRefreshToken 
-                  })
-                });
-
-                if (refreshResponse.ok) {
-                  const refreshData = await refreshResponse.json();
-                  console.log('✅ Token refreshed for Web Playback');
-                  
-                  const updatedUser = {
-                    ...userData,
-                    spotifyAccessToken: refreshData.access_token,
-                    ...(refreshData.refresh_token && { spotifyRefreshToken: refreshData.refresh_token })
-                  };
-                  localStorage.setItem('user', JSON.stringify(updatedUser));
-                  window.dispatchEvent(new CustomEvent('userUpdated'));
-                  
-                  currentToken = refreshData.access_token;
-                }
-              }
-
-              console.log('🎵 Providing token to Spotify SDK');
-              setLastProvidedToken(currentToken);
-              cb(currentToken);
-              
+              console.log('✅ Providing token from Firebase Auth context');
+              cb(accessToken);
             } catch (error) {
-              console.error('Error in getOAuthToken callback:', error);
+              console.error('❌ Error providing token:', error);
               cb('');
             }
         },
@@ -402,11 +326,9 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
       });
 
       spotifyPlayer.addListener('playback_error', ({ message }: SpotifyPlayerEvent) => {
-        console.error('Spotify Player playback error:', message);
-        
         // Handle the specific "no list was loaded" error more gracefully
         if (message.includes('no list was loaded') || message.includes('Cannot perform operation')) {
-          console.log('🔄 Handling "no list was loaded" error by marking player as not fully ready');
+          console.log('🔄 Player initializing - handling "no list was loaded" gracefully');
           
           // Mark as not fully ready and retry initialization after delay
           setIsFullyReady(false);
@@ -414,12 +336,13 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
           
           // Retry after a delay
           setTimeout(() => {
-            console.log('🔄 Retrying player initialization after "no list was loaded" error');
+            console.log('🔄 Retrying player initialization after initialization delay');
             setIsFullyReady(true);
             setConnectionError(null);
           }, 3000);
         } else {
           // Other playback errors - show them but don't retry automatically
+          console.error('Spotify Player playback error:', message);
           setConnectionError(`Playback error: ${message}`);
         }
       });
@@ -599,7 +522,7 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
             console.log('✅ Device already active');
           }
         }
-      } catch (_deviceCheckError) {
+      } catch {
         console.log('⚠️ Device check failed, attempting transfer anyway...');
         
         const transferResponse = await fetch('https://api.spotify.com/v1/me/player', {
@@ -795,6 +718,7 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
     player,
     deviceId,
     isReady,
+    isFullyReady, // Add this for components to check complete readiness
     currentState,
     isPlaying,
     position,

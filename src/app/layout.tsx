@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import Navigation from "@/components/Navigation";
 import SpotifyProviderWrapper from "@/components/SpotifyProviderWrapper";
+import { AuthProvider } from "@/components/AuthProvider";
+import AuthCheck from "@/components/AuthCheck";
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -27,10 +29,13 @@ export default function RootLayout({
     <html lang="en">
       <body className={inter.className}>
         <QueryClientProvider client={queryClient}>
-          <SpotifyProviderWrapper>
-            <Navigation />
-            {children}
-          </SpotifyProviderWrapper>
+          <AuthProvider>
+            <AuthCheck />
+            <SpotifyProviderWrapper>
+              <Navigation />
+              {children}
+            </SpotifyProviderWrapper>
+          </AuthProvider>
         </QueryClientProvider>
       </body>
     </html>

@@ -7,10 +7,10 @@ const SPOTIFY_CLIENT_SECRET = 'REDACTED';
 
 export async function POST(request: NextRequest) {
   try {
-    const { username, refreshToken } = await request.json();
+    const { uid, username, refreshToken } = await request.json();
 
-    if (!username || !refreshToken) {
-      return NextResponse.json({ error: 'Username and refresh token required' }, { status: 400 });
+    if ((!uid && !username) || !refreshToken) {
+      return NextResponse.json({ error: 'User identifier and refresh token required' }, { status: 400 });
     }
 
     const response = await fetch('https://accounts.spotify.com/api/token', {
@@ -33,8 +33,8 @@ export async function POST(request: NextRequest) {
 
     const tokenData = await response.json();
 
-    // Update user's token in Firestore
-    const userRef = doc(db, 'users', username);
+    // Update user's token in Firestore (use UID if provided, otherwise username for legacy support)
+    const userRef = doc(db, 'users', uid || username);
     const updateData: any = {
       spotifyAccessToken: tokenData.access_token,
       tokenRefreshedAt: new Date().toISOString()

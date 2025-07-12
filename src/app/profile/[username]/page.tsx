@@ -9,6 +9,8 @@ import { db } from '@/lib/firebase';
 import { useCovers } from '@/hooks/useCovers';
 import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
 import CoverCard from '@/components/CoverCard';
+import { getUserByUsername } from '@/utils/userUtils';
+import { useAuthContext } from '@/components/AuthProvider';
 
 interface Review {
   id: string;
@@ -30,11 +32,13 @@ interface User {
   isSpotifyConnected?: boolean;
   spotifyConnectedAt?: string;
   spotifyAccessToken?: string;
+  uid?: string; // Added for new logic
 }
 
 interface Friend {
   username: string;
   status: string;
+  uid?: string; // Added for new logic
 }
 
 type ViewMode = 'covers' | 'reviews';
@@ -42,10 +46,9 @@ type ViewMode = 'covers' | 'reviews';
 export default function UserProfile({ params }: { params: Promise<{ username: string }> }) {
   const router = useRouter();
   const resolvedParams = use(params);
+  const { user: currentUser } = useAuthContext();
   const [user, setUser] = useState<User | null>(null);
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
-  // Remove the covers state - now handled by useCovers hook
   const [friends, setFriends] = useState<Friend[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -94,14 +97,6 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
   }, [stopAllPlayback]);
 
   useEffect(() => {
-    // Get current user from localStorage
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setCurrentUser(JSON.parse(userStr));
-    }
-  }, []);
-
-  useEffect(() => {
     const fetchData = async () => {
       if (!resolvedParams?.username) {
         setIsLoading(false);
@@ -113,7 +108,7 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
 
       try {
         if (viewMode === 'reviews') {
-          // Fetch user's reviews
+          // Fetch user's reviews by username (will be converted to UID in API)
           const reviewsResponse = await fetch('/api/reviews?username=' + resolvedParams.username);
           if (!reviewsResponse.ok) {
             const errorData = await reviewsResponse.json();
@@ -141,46 +136,40 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
       setError('');
 
       try {
-        // Get user data
-        const usersRef = collection(db, 'users');
-        const userQuery = query(usersRef, where('username', '==', resolvedParams.username));
-        const userSnapshot = await getDocs(userQuery);
-
-        if (userSnapshot.empty) {
+        // Get user data using the utility function
+        const userData = await getUserByUsername(resolvedParams.username);
+        
+        if (!userData) {
           setError('User not found');
           setIsLoading(false);
           return;
         }
 
-        const userData = userSnapshot.docs[0].data();
-        setUser({
-          username: userData.username,
-          createdAt: userData.createdAt,
-          spotifyDisplayName: userData.spotifyDisplayName,
-          spotifyImage: userData.spotifyImage,
-          spotifyId: userData.spotifyId,
-          isSpotifyConnected: userData.isSpotifyConnected,
-          spotifyConnectedAt: userData.spotifyConnectedAt
-        });
+        setUser(userData);
 
-        // Get user's friends
-        const friendsRef = collection(db, 'friends');
-        const friendsQuery = query(
-          friendsRef,
-          where('status', '==', 'accepted'),
-          where('participants', 'array-contains', resolvedParams.username)
-        );
+        // Get user's friends using UID
+        if (userData.uid) {
+          const friendsRef = collection(db, 'friends');
+          const friendsQuery = query(
+            friendsRef,
+            where('status', '==', 'accepted'),
+            where('participantIds', 'array-contains', userData.uid)
+          );
 
-        const friendsSnapshot = await getDocs(friendsQuery);
-        const friendsList = friendsSnapshot.docs.map(doc => {
-          const data = doc.data();
-          return {
-            username: data.participants.find((p: string) => p !== resolvedParams.username),
-            status: data.status
-          };
-        });
+          const friendsSnapshot = await getDocs(friendsQuery);
+          const friendsList = friendsSnapshot.docs.map(doc => {
+            const data = doc.data();
+            const otherUid = data.participantIds.find((id: string) => id !== userData.uid);
+            const otherUsername = data.participants.find((p: string) => p !== resolvedParams.username);
+            return {
+              uid: otherUid,
+              username: otherUsername,
+              status: data.status
+            };
+          });
 
-        setFriends(friendsList);
+          setFriends(friendsList);
+        }
 
       } catch (error) {
         console.error('Error fetching user data:', error);

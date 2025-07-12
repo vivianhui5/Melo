@@ -4,10 +4,7 @@ import { useState, useEffect } from 'react';
 import { BellIcon } from '@heroicons/react/24/outline';
 import { Dialog, Transition } from '@headlessui/react';
 import { Fragment } from 'react';
-
-interface User {
-  username: string;
-}
+import { useAuthContext } from './AuthProvider';
 
 interface Notification {
   id: string;
@@ -25,21 +22,14 @@ interface Props {
 export default function NotificationBell({ onFriendsUpdate }: Props) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-
-  useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
-  }, []);
+  const { user } = useAuthContext();
 
   useEffect(() => {
     const fetchNotifications = async () => {
       if (!user) return;
 
       try {
-        const response = await fetch(`/api/notifications?username=${user.username}`);
+        const response = await fetch(`/api/notifications?uid=${user.uid}`);
         if (response.ok) {
           const data = await response.json();
           setNotifications(data);

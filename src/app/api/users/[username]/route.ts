@@ -12,18 +12,40 @@ export async function GET(
     const includeTokens = searchParams.get('includeTokens') === 'true';
 
     if (!username) {
-      return NextResponse.json({ error: 'Username is required' }, { status: 400 });
+      return NextResponse.json({ error: 'Username or UID is required' }, { status: 400 });
     }
 
-    // Get user document from Firestore
-    const userRef = doc(db, 'users', username);
-    const userDoc = await getDoc(userRef);
+    let userDoc;
+    let userData;
 
-    if (!userDoc.exists()) {
+    // Check if the parameter is a UID (Firebase UIDs are typically 28 characters)
+    if (username.length === 28 && !username.includes('.') && !username.includes('_')) {
+      // Direct UID lookup
+      const userRef = doc(db, 'users', username);
+      userDoc = await getDoc(userRef);
+      
+      if (userDoc.exists()) {
+        userData = userDoc.data();
+      }
+    } else {
+      // Username lookup - first get UID from username
+      const usernameRef = doc(db, 'usernames', username);
+      const usernameDoc = await getDoc(usernameRef);
+      
+      if (usernameDoc.exists()) {
+        const uid = usernameDoc.data().uid;
+        const userRef = doc(db, 'users', uid);
+        userDoc = await getDoc(userRef);
+        
+        if (userDoc.exists()) {
+          userData = userDoc.data();
+        }
+      }
+    }
+
+    if (!userData) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
-
-    const userData = userDoc.data();
     
     // Determine if Spotify is connected based on available data
     const isSpotifyConnected = !!(userData.spotifyId && (userData.spotifyAccessToken || userData.spotifyRefreshToken));

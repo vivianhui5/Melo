@@ -6,12 +6,20 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const username = searchParams.get('username');
+    const uid = searchParams.get('uid');
     const trackId = searchParams.get('trackId');
 
     const reviewsRef = collection(db, 'reviews');
     let q;
 
-    if (username) {
+    if (uid) {
+      // Query by UID (preferred method)
+      q = query(
+        reviewsRef,
+        where('userId', '==', uid)
+      );
+    } else if (username) {
+      // Query by username (legacy support)
       q = query(
         reviewsRef,
         where('username', '==', username)
@@ -38,15 +46,15 @@ export async function GET(request: Request) {
       };
     });
 
-    if (username || trackId) {
+    if (uid || username || trackId) {
       reviews.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }
 
     return NextResponse.json(reviews);
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Detailed error in GET /api/reviews:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch reviews', details: error?.message || 'Unknown error' },
+      { error: 'Failed to fetch reviews', details: error instanceof Error ? error.message : 'Unknown error' },
       { status: 500 }
     );
   }
@@ -55,22 +63,45 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    
+    const { 
+      uid,
+      username, 
+      trackId, 
+      trackName, 
+      artistName, 
+      albumName, 
+      albumImage, 
+      rating, 
+      comment 
+    } = body;
+
+    if (!uid || !username || !trackId || !trackName || !artistName || !rating) {
+      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
     const reviewData = {
-      ...body,
-      createdAt: serverTimestamp(),
+      userId: uid,
+      username,
+      trackId,
+      trackName,
+      artistName,
+      albumName,
+      albumImage,
+      rating,
+      comment: comment || '',
+      createdAt: serverTimestamp()
     };
 
     const docRef = await addDoc(collection(db, 'reviews'), reviewData);
-    console.log('Successfully added review with ID:', docRef.id);
 
-    return NextResponse.json({ id: docRef.id }, { status: 201 });
-  } catch (error: any) {
-    console.error('Error adding review:', error);
-    return NextResponse.json(
-      { error: 'Failed to add review', details: error?.message || 'Unknown error' },
-      { status: 500 }
-    );
+    return NextResponse.json({ 
+      id: docRef.id, 
+      ...reviewData,
+      createdAt: new Date().toISOString()
+    });
+  } catch (error) {
+    console.error('Error creating review:', error);
+    return NextResponse.json({ error: 'Failed to create review' }, { status: 500 });
   }
 }
 
@@ -78,10 +109,11 @@ export async function DELETE(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
+    const uid = searchParams.get('uid');
     const username = searchParams.get('username');
 
-    if (!id || !username) {
-      return NextResponse.json({ error: 'Missing review ID or username' }, { status: 400 });
+    if (!id || (!uid && !username)) {
+      return NextResponse.json({ error: 'Missing review ID or user identifier' }, { status: 400 });
     }
 
     // Get review data first to check ownership
@@ -92,8 +124,10 @@ export async function DELETE(request: Request) {
 
     const reviewData = reviewDoc.data();
     
-    // Check if user owns this review
-    if (reviewData.username !== username) {
+    // Check if user owns this review (check both UID and username for compatibility)
+    const isOwner = uid ? reviewData.userId === uid : reviewData.username === username;
+    
+    if (!isOwner) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 
@@ -112,10 +146,10 @@ export async function PUT(request: Request) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const body = await request.json();
-    const { username, rating, comment } = body;
+    const { uid, username, rating, comment } = body;
 
-    if (!id || !username) {
-      return NextResponse.json({ error: 'Missing review ID or username' }, { status: 400 });
+    if (!id || (!uid && !username)) {
+      return NextResponse.json({ error: 'Missing review ID or user identifier' }, { status: 400 });
     }
 
     // Get review data first to check ownership
@@ -126,8 +160,10 @@ export async function PUT(request: Request) {
 
     const reviewData = reviewDoc.data();
     
-    // Check if user owns this review
-    if (reviewData.username !== username) {
+    // Check if user owns this review (check both UID and username for compatibility)
+    const isOwner = uid ? reviewData.userId === uid : reviewData.username === username;
+    
+    if (!isOwner) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 

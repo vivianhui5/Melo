@@ -67,6 +67,7 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
     
     const file = formData.get('file') as File;
+    const uid = formData.get('uid') as string;
     const username = formData.get('username') as string;
     const trackId = formData.get('trackId') as string;
     const trackName = formData.get('trackName') as string;
@@ -83,7 +84,7 @@ export async function POST(request: NextRequest) {
     const audioClipDuration = formData.get('audioClipDuration') as string;
     const trackUri = formData.get('trackUri') as string;
 
-    if (!file || !username || !trackId) {
+    if (!file || !uid || !username || !trackId) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
@@ -99,6 +100,7 @@ export async function POST(request: NextRequest) {
 
     // Save cover data to Firestore (without analysis data initially)
     const coverData = {
+      userId: uid,
       username,
       trackId,
       trackName,
@@ -146,12 +148,19 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const username = searchParams.get('username');
+    const uid = searchParams.get('uid');
     const trackId = searchParams.get('trackId');
 
     let coversQuery;
     
-    if (username) {
-      // Remove orderBy to avoid needing composite index - we'll sort on client
+    if (uid) {
+      // Query by UID (preferred method)
+      coversQuery = query(
+        collection(db, 'covers'),
+        where('userId', '==', uid)
+      );
+    } else if (username) {
+      // Query by username (legacy support)
       coversQuery = query(
         collection(db, 'covers'),
         where('username', '==', username)
@@ -176,8 +185,8 @@ export async function GET(request: NextRequest) {
       ...doc.data()
     })) as Array<{ id: string; createdAt: string; [key: string]: unknown }>;
 
-    // Sort on client side for username/trackId queries
-    if (username || trackId) {
+    // Sort on client side for uid/username/trackId queries
+    if (uid || username || trackId) {
       covers.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }
 
@@ -192,10 +201,11 @@ export async function DELETE(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
+    const uid = searchParams.get('uid');
     const username = searchParams.get('username');
 
-    if (!id || !username) {
-      return NextResponse.json({ error: 'Missing cover ID or username' }, { status: 400 });
+    if (!id || (!uid && !username)) {
+      return NextResponse.json({ error: 'Missing cover ID or user identifier' }, { status: 400 });
     }
 
     // Get cover data first to check ownership and get fileName for storage deletion
@@ -206,8 +216,10 @@ export async function DELETE(request: NextRequest) {
 
     const coverData = coverDoc.data();
     
-    // Check if user owns this cover
-    if (coverData.username !== username) {
+    // Check if user owns this cover (check both UID and username for compatibility)
+    const isOwner = uid ? coverData.userId === uid : coverData.username === username;
+    
+    if (!isOwner) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 
@@ -237,10 +249,10 @@ export async function PUT(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const body = await request.json();
-    const { username, description } = body;
+    const { uid, username, description } = body;
 
-    if (!id || !username) {
-      return NextResponse.json({ error: 'Missing cover ID or username' }, { status: 400 });
+    if (!id || (!uid && !username)) {
+      return NextResponse.json({ error: 'Missing cover ID or user identifier' }, { status: 400 });
     }
 
     // Get cover data first to check ownership
@@ -251,8 +263,10 @@ export async function PUT(request: NextRequest) {
 
     const coverData = coverDoc.data();
     
-    // Check if user owns this cover
-    if (coverData.username !== username) {
+    // Check if user owns this cover (check both UID and username for compatibility)
+    const isOwner = uid ? coverData.userId === uid : coverData.username === username;
+    
+    if (!isOwner) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 

@@ -3,12 +3,14 @@ import { Cover } from '@/types';
 
 interface UseCoversOptions {
   username: string;
+  uid?: string;
   enabled?: boolean;
 }
 
 // Fetch covers for a specific user
-const fetchCovers = async (username: string): Promise<Cover[]> => {
-  const response = await fetch(`/api/covers?username=${username}`);
+const fetchCovers = async (username: string, uid?: string): Promise<Cover[]> => {
+  const queryParam = uid ? `uid=${uid}` : `username=${username}`;
+  const response = await fetch(`/api/covers?${queryParam}`);
   if (!response.ok) {
     const errorData = await response.json();
     throw new Error(errorData.details || 'Failed to fetch covers');
@@ -29,8 +31,9 @@ const createCover = async (formData: FormData): Promise<Cover> => {
 };
 
 // Delete a cover
-const deleteCover = async ({ coverId, username }: { coverId: string; username: string }): Promise<void> => {
-  const response = await fetch(`/api/covers?id=${coverId}&username=${username}`, {
+const deleteCover = async ({ coverId, username, uid }: { coverId: string; username?: string; uid?: string }): Promise<void> => {
+  const queryParam = uid ? `uid=${uid}` : `username=${username}`;
+  const response = await fetch(`/api/covers?id=${coverId}&${queryParam}`, {
     method: 'DELETE'
   });
   if (!response.ok) {
@@ -39,13 +42,13 @@ const deleteCover = async ({ coverId, username }: { coverId: string; username: s
 };
 
 // Update a cover
-const updateCover = async ({ coverId, description }: { coverId: string; description: string }): Promise<Cover> => {
+const updateCover = async ({ coverId, description, uid }: { coverId: string; description: string; uid?: string }): Promise<Cover> => {
   const response = await fetch(`/api/covers/${coverId}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ description })
+    body: JSON.stringify({ description, uid })
   });
   if (!response.ok) {
     throw new Error('Failed to update cover');
@@ -53,7 +56,7 @@ const updateCover = async ({ coverId, description }: { coverId: string; descript
   return response.json();
 };
 
-export function useCovers({ username, enabled = true }: UseCoversOptions) {
+export function useCovers({ username, uid, enabled = true }: UseCoversOptions) {
   const queryClient = useQueryClient();
   
   // Query for fetching covers
@@ -63,9 +66,9 @@ export function useCovers({ username, enabled = true }: UseCoversOptions) {
     error,
     refetch
   } = useQuery({
-    queryKey: ['covers', username],
-    queryFn: () => fetchCovers(username),
-    enabled: enabled && !!username,
+    queryKey: ['covers', uid || username],
+    queryFn: () => fetchCovers(username, uid),
+    enabled: enabled && !!(uid || username),
     staleTime: 5 * 60 * 1000, // 5 minutes
   });
 
@@ -74,7 +77,7 @@ export function useCovers({ username, enabled = true }: UseCoversOptions) {
     mutationFn: createCover,
     onSuccess: (newCover) => {
       // Update the user's covers cache
-      queryClient.setQueryData(['covers', username], (oldCovers: Cover[] = []) => [
+      queryClient.setQueryData(['covers', uid || username], (oldCovers: Cover[] = []) => [
         newCover,
         ...oldCovers
       ]);
@@ -92,7 +95,7 @@ export function useCovers({ username, enabled = true }: UseCoversOptions) {
     mutationFn: deleteCover,
     onSuccess: (_, { coverId }) => {
       // Remove from user's covers cache
-      queryClient.setQueryData(['covers', username], (oldCovers: Cover[] = []) =>
+      queryClient.setQueryData(['covers', uid || username], (oldCovers: Cover[] = []) =>
         oldCovers.filter(cover => cover.id !== coverId)
       );
       
@@ -108,7 +111,7 @@ export function useCovers({ username, enabled = true }: UseCoversOptions) {
     mutationFn: updateCover,
     onSuccess: (updatedCover) => {
       // Update in user's covers cache
-      queryClient.setQueryData(['covers', username], (oldCovers: Cover[] = []) =>
+      queryClient.setQueryData(['covers', uid || username], (oldCovers: Cover[] = []) =>
         oldCovers.map(cover => 
           cover.id === updatedCover.id ? updatedCover : cover
         )
@@ -125,12 +128,12 @@ export function useCovers({ username, enabled = true }: UseCoversOptions) {
 
   // Helper function to invalidate covers cache (useful for manual refresh)
   const invalidateCovers = () => {
-    queryClient.invalidateQueries({ queryKey: ['covers', username] });
+    queryClient.invalidateQueries({ queryKey: ['covers', uid || username] });
   };
 
   // Helper function to update cache when covers change from outside
   const updateCoversCache = (newCovers: Cover[]) => {
-    queryClient.setQueryData(['covers', username], newCovers);
+    queryClient.setQueryData(['covers', uid || username], newCovers);
   };
 
   return {
