@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { UserCircleIcon, MagnifyingGlassIcon, MusicalNoteIcon, PhotoIcon, EllipsisVerticalIcon, PencilIcon, TrashIcon, PlusIcon, PlayIcon, PauseIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { StarIcon } from '@heroicons/react/24/solid';
 import { Dialog, Transition } from '@headlessui/react';
@@ -331,7 +331,7 @@ function ReviewItemWithActions({ review, onDelete, onUpdate, renderStars }: Revi
   );
 }
 
-export default function Profile() {
+function Profile() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -2316,5 +2316,31 @@ export default function Profile() {
         </Dialog>
       </Transition>
     </div>
+  );
+}
+
+// Loading component for Suspense fallback
+function ProfileLoading() {
+  return (
+    <div className="min-h-screen bg-zinc-900 pt-24 pb-16">
+      <div className="max-w-4xl mx-auto px-4">
+        <div className="animate-pulse">
+          <div className="h-8 bg-zinc-700 rounded w-1/3 mb-6"></div>
+          <div className="space-y-4">
+            <div className="h-4 bg-zinc-700 rounded w-1/2"></div>
+            <div className="h-4 bg-zinc-700 rounded w-1/4"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Wrapper component with Suspense boundary
+export default function ProfilePage() {
+  return (
+    <Suspense fallback={<ProfileLoading />}>
+      <Profile />
+    </Suspense>
   );
 } 
