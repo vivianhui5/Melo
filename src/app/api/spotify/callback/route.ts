@@ -18,14 +18,8 @@ export async function GET(request: NextRequest) {
 
   // Handle both localhost and 127.0.0.1 by normalizing to localhost
   const requestUrl = new URL(request.url);
-  const port = requestUrl.port || '3000';
-  const REDIRECT_URI = process.env.NODE_ENV === 'production' 
-    ? 'https://your-domain.com/api/spotify/callback'
-    : `http://localhost:${port}/api/spotify/callback`;
-  
-  const BASE_URL = process.env.NODE_ENV === 'production' 
-    ? 'https://your-domain.com'
-    : `http://localhost:${port}`;
+  const REDIRECT_URI = process.env.SPOTIFY_REDIRECT_URI!;
+  const BASE_URL = process.env.SPOTIFY_REDIRECT_URI!.replace('/api/spotify/callback', '');
 
   console.log('🎵 Callback request from:', requestUrl.host);
   console.log('🎵 Callback parameters:', { code: !!code, state: !!state, error });
