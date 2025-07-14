@@ -29,8 +29,9 @@ interface SpotifyTrack {
   preview_url: string | null;
 }
 
-const SPOTIFY_CLIENT_ID = '5ef635a25d934d2893aabe08fe2216f4';
-const SPOTIFY_CLIENT_SECRET = 'REDACTED';
+const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
+const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
+
 
 async function refreshSpotifyToken(refreshToken: string, username: string): Promise<string | null> {
   try {
@@ -238,7 +239,19 @@ export async function GET(request: NextRequest) {
     console.log(`📅 Looking for releases after: ${cutoffDate}`);
     console.log(`🚀 Using OPTIMIZED search approach - 1 query per artist instead of multiple!`);
 
-    const recentTracks: any[] = [];
+    // Define a type for recent tracks
+    type RecentTrack = {
+      id: string;
+      trackName: string;
+      artistName: string;
+      albumName: string;
+      albumImage: string;
+      releaseDate: string;
+      previewUrl: string | null;
+      artistId: string;
+    };
+
+    const recentTracks: RecentTrack[] = [];
     
     // Process artists in batches to avoid overwhelming the API
     const processingBatchSize = 10; // Increased batch size since we're making fewer calls per artist

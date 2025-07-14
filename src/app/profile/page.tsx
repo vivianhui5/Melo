@@ -16,6 +16,12 @@ import { useCovers } from '@/hooks/useCovers';
 import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
 import { useAuthContext } from '@/components/AuthProvider';
 
+declare global {
+  interface Window {
+    playbackTimeout?: NodeJS.Timeout;
+  }
+}
+
 interface Review {
   id: string;
   trackName: string;
@@ -733,7 +739,7 @@ export default function Profile() {
     if (!authUser) return;
     
     try {
-      const response = await fetch(`/api/reviews?id=${reviewId}&uid=${authUser.uid}`, {
+      const response = await fetch(`/api/reviews?id=${reviewId}`, {
         method: 'DELETE'
       });
 
@@ -749,7 +755,7 @@ export default function Profile() {
     if (!authUser) return;
     
     try {
-      const response = await fetch(`/api/reviews/${reviewId}`, {
+      const response = await fetch(`/api/reviews?id=${reviewId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json'
@@ -910,12 +916,21 @@ export default function Profile() {
     
     if (!isFullyReady) {
       if (connectionError) {
-        return { disabled: true, icon: 'error', title: `Connection error: ${connectionError}` };
+        // Show specific error messages, but make them less scary
+        if (connectionError.includes('reconnect') || connectionError.includes('authentication')) {
+          return { disabled: true, icon: 'error', title: 'Please reconnect Spotify' };
+        } else if (connectionError.includes('Premium')) {
+          return { disabled: true, icon: 'error', title: 'Spotify Premium required' };
+        } else if (connectionError.includes('not ready') || connectionError.includes('initializing')) {
+          return { disabled: true, icon: 'loading', title: 'Player starting up...' };
+        } else {
+          return { disabled: true, icon: 'loading', title: 'Connecting to Spotify...' };
+        }
       }
       if (retryAttempts >= maxRetryAttempts) {
-        return { disabled: true, icon: 'error', title: 'Player failed to initialize - try refreshing' };
+        return { disabled: true, icon: 'error', title: 'Connection failed - try refreshing' };
       }
-      return { disabled: true, icon: 'loading', title: `Initializing player... (${retryAttempts}/${maxRetryAttempts})` };
+      return { disabled: true, icon: 'loading', title: 'Starting Spotify player...' };
     }
     
     if (shouldShowPause()) {
@@ -1013,6 +1028,9 @@ export default function Profile() {
   const handleCropMouseMove = (e: React.MouseEvent) => {
     if (!isDragging && !isResizing) return;
     
+    e.preventDefault();
+    e.stopPropagation();
+    
     const deltaX = e.clientX - dragStart.x;
     const deltaY = e.clientY - dragStart.y;
     
@@ -1058,7 +1076,12 @@ export default function Profile() {
     }
   };
 
-  const handleCropMouseUp = () => {
+  const handleCropMouseUp = (e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    
     setIsDragging(false);
     setIsResizing(false);
     setDragHandle('');
@@ -1170,6 +1193,11 @@ export default function Profile() {
       if (previewUrl) {
         URL.revokeObjectURL(previewUrl);
       }
+      // Clean up any pending playback timeout
+      if (window.playbackTimeout) {
+        clearTimeout(window.playbackTimeout);
+        window.playbackTimeout = undefined;
+      }
     };
   }, []);
 
@@ -1186,6 +1214,12 @@ export default function Profile() {
     if (shouldShowPause()) {
       console.log('🛑 Stopping playback on cover form reset');
       pauseTrack();
+    }
+
+    // Clean up any pending playback timeout
+    if (window.playbackTimeout) {
+      clearTimeout(window.playbackTimeout);
+      window.playbackTimeout = undefined;
     }
 
     if (previewUrl) {
@@ -1212,13 +1246,20 @@ export default function Profile() {
       console.log('🛑 Modal closed, stopping playback');
       pauseTrack();
     }
+    
+    // Clean up any pending playback timeout when modal closes
+    if (!isCreateCoverOpen && window.playbackTimeout) {
+      clearTimeout(window.playbackTimeout);
+      window.playbackTimeout = undefined;
+    }
   }, [isCreateCoverOpen, shouldShowPause, pauseTrack]);
 
   // Get Spotify access token for search
   useEffect(() => {
     const getSpotifyToken = async () => {
-      const clientId = '5ef635a25d934d2893aabe08fe2216f4';
-      const clientSecret = 'REDACTED';
+      const clientId = process.env.SPOTIFY_CLIENT_ID;
+      const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
+
       
       try {
         const response = await fetch('https://accounts.spotify.com/api/token', {
@@ -1273,6 +1314,90 @@ export default function Profile() {
       setAudioClip({ startTime: 0, endTime: clipDuration, duration: clipDuration, trackUri: selectedTrack.uri });
     }
   }, [selectedTrack]);
+
+  // Add global mouse event listeners for better drag handling
+  useEffect(() => {
+    const handleGlobalMouseMove = (e: MouseEvent) => {
+      if (!isDragging && !isResizing) return;
+      
+      e.preventDefault();
+      e.stopPropagation();
+      
+      const deltaX = e.clientX - dragStart.x;
+      const deltaY = e.clientY - dragStart.y;
+      
+      if (isDragging) {
+        const newX = Math.max(0, Math.min(imageDisplaySize.width - cropArea.width, dragStart.cropX + deltaX));
+        const newY = Math.max(0, Math.min(imageDisplaySize.height - cropArea.height, dragStart.cropY + deltaY));
+        
+        setCropArea(prev => ({
+          ...prev,
+          x: newX,
+          y: newY
+        }));
+      } else if (isResizing) {
+        const newCrop = { ...cropArea };
+        
+        switch (dragHandle) {
+          case 'nw':
+            newCrop.x = Math.max(0, dragStart.cropX + deltaX);
+            newCrop.y = Math.max(0, dragStart.cropY + deltaY);
+            newCrop.width = dragStart.cropWidth - deltaX;
+            newCrop.height = dragStart.cropHeight - deltaY;
+            break;
+          case 'ne':
+            newCrop.y = Math.max(0, dragStart.cropY + deltaY);
+            newCrop.width = dragStart.cropWidth + deltaX;
+            newCrop.height = dragStart.cropHeight - deltaY;
+            break;
+          case 'sw':
+            newCrop.x = Math.max(0, dragStart.cropX + deltaX);
+            newCrop.width = dragStart.cropWidth - deltaX;
+            newCrop.height = dragStart.cropHeight + deltaY;
+            break;
+          case 'se':
+            newCrop.width = dragStart.cropWidth + deltaX;
+            newCrop.height = dragStart.cropHeight + deltaY;
+            break;
+        }
+        
+        newCrop.width = Math.max(50, Math.min(imageDisplaySize.width - newCrop.x, newCrop.width));
+        newCrop.height = Math.max(50, Math.min(imageDisplaySize.height - newCrop.y, newCrop.height));
+        
+        setCropArea(newCrop);
+      }
+    };
+
+    const handleGlobalMouseUp = (e: MouseEvent) => {
+      if (isDragging || isResizing) {
+        e.preventDefault();
+        e.stopPropagation();
+        
+        setIsDragging(false);
+        setIsResizing(false);
+        setDragHandle('');
+      }
+    };
+
+    if (isDragging || isResizing) {
+      document.addEventListener('mousemove', handleGlobalMouseMove);
+      document.addEventListener('mouseup', handleGlobalMouseUp);
+    }
+
+    return () => {
+      document.removeEventListener('mousemove', handleGlobalMouseMove);
+      document.removeEventListener('mouseup', handleGlobalMouseUp);
+    };
+  }, [isDragging, isResizing, dragStart, cropArea, imageDisplaySize, dragHandle]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, []);
 
   // Show loading state while user data is being fetched or refreshed
   if (!user || isRefreshingUser) {
@@ -1630,11 +1755,19 @@ export default function Profile() {
                                 {!isFullyReady && (
                                   <div className="bg-black/80 rounded px-2 py-1 text-xs text-center backdrop-blur-sm">
                                     {connectionError ? (
-                                      <span className="text-red-400">Connection error</span>
+                                      connectionError.includes('reconnect') || connectionError.includes('authentication') ? (
+                                        <span className="text-yellow-400">Please reconnect Spotify</span>
+                                      ) : connectionError.includes('Premium') ? (
+                                        <span className="text-red-400">Spotify Premium required</span>
+                                      ) : connectionError.includes('not ready') || connectionError.includes('initializing') ? (
+                                        <span className="text-blue-400">Player starting up...</span>
+                                      ) : (
+                                        <span className="text-blue-400">Connecting to Spotify...</span>
+                                      )
                                     ) : retryAttempts >= maxRetryAttempts ? (
-                                      <span className="text-red-400">Player failed - refresh page</span>
+                                      <span className="text-red-400">Connection failed - refresh page</span>
                                     ) : (
-                                      <span className="text-yellow-400">Initializing player... ({retryAttempts}/{maxRetryAttempts})</span>
+                                      <span className="text-blue-400">Starting Spotify player...</span>
                                     )}
                                   </div>
                                 )}
@@ -1672,9 +1805,70 @@ export default function Profile() {
                                   const endTime = Math.min(getTotalDuration(), startTime + 15);
                                   setAudioClip({ startTime, endTime, duration: 15, trackUri: selectedTrack?.uri || '' });
                                 }}
-                                onMouseUp={() => {
+                                onInput={(e) => {
+                                  // Real-time playback during drag
+                                  const currentStartTime = parseFloat((e.target as HTMLInputElement).value);
+                                  const currentEndTime = Math.min(getTotalDuration(), currentStartTime + 15);
+                                  const currentClip = {
+                                    startTime: currentStartTime,
+                                    endTime: currentEndTime,
+                                    duration: 15,
+                                    trackUri: selectedTrack?.uri || ''
+                                  };
+                                  
                                   if (user?.spotifyAccessToken && selectedTrack && !selectedTrack.preview_url) {
-                                    playTrack(`spotify:track:${selectedTrack.id}`, audioClip.startTime * 1000, audioClip);
+                                    // Clear any pending timeout
+                                    clearTimeout(window.playbackTimeout);
+                                    
+                                    // Stop current playback immediately and start from new position
+                                    window.playbackTimeout = setTimeout(async () => {
+                                      try {
+                                        // First pause any current playback
+                                        if (shouldShowPause()) {
+                                          await pauseTrack();
+                                          // Small delay to ensure pause is processed
+                                          await new Promise(resolve => setTimeout(resolve, 50));
+                                        }
+                                        
+                                        // Then start from the new position
+                                        await playTrack(`spotify:track:${selectedTrack.id}`, currentStartTime * 1000, currentClip);
+                                      } catch (error) {
+                                        console.error('Error during timeline scrub:', error);
+                                      }
+                                    }, 150); // Slightly longer delay to ensure smooth scrubbing
+                                  }
+                                }}
+                                onMouseUp={(e) => {
+                                  // Final playback position when drag ends
+                                  const currentStartTime = parseFloat((e.target as HTMLInputElement).value);
+                                  const currentEndTime = Math.min(getTotalDuration(), currentStartTime + 15);
+                                  const currentClip = {
+                                    startTime: currentStartTime,
+                                    endTime: currentEndTime,
+                                    duration: 15,
+                                    trackUri: selectedTrack?.uri || ''
+                                  };
+                                  
+                                  if (user?.spotifyAccessToken && selectedTrack && !selectedTrack.preview_url) {
+                                    // Clear any pending timeout from onInput
+                                    clearTimeout(window.playbackTimeout);
+                                    
+                                    // Immediately set final position
+                                    (async () => {
+                                      try {
+                                        // Stop current playback if playing
+                                        if (shouldShowPause()) {
+                                          await pauseTrack();
+                                          // Brief delay to ensure pause is processed
+                                          await new Promise(resolve => setTimeout(resolve, 50));
+                                        }
+                                        
+                                        // Start from the final position
+                                        await playTrack(`spotify:track:${selectedTrack.id}`, currentStartTime * 1000, currentClip);
+                                      } catch (error) {
+                                        console.error('Error setting final timeline position:', error);
+                                      }
+                                    })();
                                   }
                                 }}
                                 className="w-full"
@@ -1722,117 +1916,109 @@ export default function Profile() {
                         </div>
 
                         {!previewUrl ? (
-                          <div 
-                            onClick={() => fileInputRef.current?.click()}
-                            onDragOver={(e) => {
-                              e.preventDefault();
-                              e.currentTarget.classList.add('border-zinc-600', 'bg-black/30');
-                            }}
-                            onDragLeave={(e) => {
-                              e.currentTarget.classList.remove('border-zinc-600', 'bg-black/30');
-                            }}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              e.currentTarget.classList.remove('border-zinc-600', 'bg-black/30');
-                              const files = e.dataTransfer.files;
-                              if (files.length > 0) {
-                                const file = files[0];
-                                if (file.type.startsWith('image/')) {
-                                  // Handle file directly without synthetic event
-                                  if (file.size > 10 * 1024 * 1024) {
-                                    alert('File size must be less than 10MB');
-                                    return;
-                                  }
-
-                                  setSelectedFile(file);
-                                  
-                                  if (previewUrl) {
-                                    URL.revokeObjectURL(previewUrl);
-                                  }
-                                  
-                                  const url = URL.createObjectURL(file);
-                                  setPreviewUrl(url);
-                                  
-                                  if (imageRef.current) {
-                                    imageRef.current.src = '';
-                                    imageRef.current.onload = null;
-                                  }
-                                  
-                                  const img = new Image();
-                                  img.onload = () => {
-                                    setImageNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
-                                    
-                                    const maxWidth = 320;
-                                    const maxHeight = 400;
-                                    const aspectRatio = img.naturalWidth / img.naturalHeight;
-                                    
-                                    let displayWidth, displayHeight;
-                                    if (aspectRatio > maxWidth / maxHeight) {
-                                      displayWidth = maxWidth;
-                                      displayHeight = maxWidth / aspectRatio;
-                                    } else {
-                                      displayHeight = maxHeight;
-                                      displayWidth = maxHeight * aspectRatio;
-                                    }
-                                    
-                                    setImageDisplaySize({ width: displayWidth, height: displayHeight });
-                                    
-                                    const cropSize = Math.min(displayWidth, displayHeight) * 0.8;
-                                    const cropX = (displayWidth - cropSize) / 2;
-                                    const cropY = (displayHeight - cropSize) / 2;
-                                    
-                                    setCropArea({
-                                      x: cropX,
-                                      y: cropY,
-                                      width: cropSize,
-                                      height: cropSize
-                                    });
-
-                                    img.onload = null;
-                                    img.src = '';
-                                  };
-                                  img.src = url;
-                                }
-                              }
-                            }}
-                            className="group w-full h-64 bg-gradient-to-br from-black/20 to-black/40 border-2 border-dashed border-zinc-700 rounded-2xl flex items-center justify-center cursor-pointer hover:border-zinc-600 hover:bg-black/30 transition-all duration-300 relative overflow-hidden"
-                          >
-                            {/* Animated background pattern */}
-                            <div className="absolute inset-0 opacity-5">
-                              <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent transform -skew-x-12 group-hover:translate-x-full transition-transform duration-1000 ease-out"></div>
-                            </div>
-                            
-                            <div className="text-center relative z-10">
-                              <div className="mb-4">
-                                <div className="inline-flex items-center justify-center w-16 h-16 bg-zinc-800/80 rounded-2xl group-hover:bg-zinc-700/80 transition-colors duration-300">
-                                  <PhotoIcon className="w-8 h-8 text-zinc-400 group-hover:text-zinc-300 transition-colors duration-300" />
+                          <div className="space-y-6">
+                            {/* Simple album cover preview */}
+                            <div className="flex items-center justify-center mb-6">
+                              <div className="w-32 h-32 bg-black/20 rounded-lg flex items-center justify-center border border-zinc-700">
+                                <img
+                                  src={selectedTrack.album.images[0]?.url}
+                                  alt=""
+                                  className="w-full h-full object-cover rounded-lg opacity-50"
+                                />
+                                <div className="absolute">
+                                  <PhotoIcon className="w-8 h-8 text-zinc-500" />
                                 </div>
                               </div>
-                              <h3 className="text-white font-medium mb-2 group-hover:text-zinc-100 transition-colors">
-                                Choose your cover image
-                              </h3>
-                              <p className="text-zinc-500 text-sm mb-3 group-hover:text-zinc-400 transition-colors">
-                                Drag & drop or click to browse
-                              </p>
-                              <div className="flex items-center justify-center space-x-4 text-xs text-zinc-600">
-                                <span className="flex items-center space-x-1">
-                                  <div className="w-1.5 h-1.5 bg-green-500 rounded-full"></div>
-                                  <span>JPG, PNG</span>
-                                </span>
-                                <span className="flex items-center space-x-1">
-                                  <div className="w-1.5 h-1.5 bg-blue-500 rounded-full"></div>
-                                  <span>Max 10MB</span>
-                                </span>
+                            </div>
+
+                            {/* Simple upload area */}
+                            <div 
+                              onClick={() => fileInputRef.current?.click()}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                e.currentTarget.classList.add('border-zinc-400');
+                              }}
+                              onDragLeave={(e) => {
+                                e.currentTarget.classList.remove('border-zinc-400');
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                e.currentTarget.classList.remove('border-zinc-400');
+                                const files = e.dataTransfer.files;
+                                if (files.length > 0) {
+                                  const file = files[0];
+                                  if (file.type.startsWith('image/')) {
+                                    if (file.size > 10 * 1024 * 1024) {
+                                      alert('File size must be less than 10MB');
+                                      return;
+                                    }
+
+                                    setSelectedFile(file);
+                                    
+                                    if (previewUrl) {
+                                      URL.revokeObjectURL(previewUrl);
+                                    }
+                                    
+                                    const url = URL.createObjectURL(file);
+                                    setPreviewUrl(url);
+                                    
+                                    if (imageRef.current) {
+                                      imageRef.current.src = '';
+                                      imageRef.current.onload = null;
+                                    }
+                                    
+                                    const img = new Image();
+                                    img.onload = () => {
+                                      setImageNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+                                      
+                                      const maxWidth = 320;
+                                      const maxHeight = 400;
+                                      const aspectRatio = img.naturalWidth / img.naturalHeight;
+                                      
+                                      let displayWidth, displayHeight;
+                                      if (aspectRatio > maxWidth / maxHeight) {
+                                        displayWidth = maxWidth;
+                                        displayHeight = maxWidth / aspectRatio;
+                                      } else {
+                                        displayHeight = maxHeight;
+                                        displayWidth = maxHeight * aspectRatio;
+                                      }
+                                      
+                                      setImageDisplaySize({ width: displayWidth, height: displayHeight });
+                                      
+                                      const cropSize = Math.min(displayWidth, displayHeight) * 0.8;
+                                      const cropX = (displayWidth - cropSize) / 2;
+                                      const cropY = (displayHeight - cropSize) / 2;
+                                      
+                                      setCropArea({
+                                        x: cropX,
+                                        y: cropY,
+                                        width: cropSize,
+                                        height: cropSize
+                                      });
+
+                                      img.onload = null;
+                                      img.src = '';
+                                    };
+                                    img.src = url;
+                                  }
+                                }
+                              }}
+                              className="w-full bg-black/20 border-2 border-dashed border-zinc-600 rounded-lg p-12 cursor-pointer hover:border-zinc-400 transition-colors"
+                            >
+                              <div className="text-center">
+                                <PhotoIcon className="w-12 h-12 text-zinc-500 mx-auto mb-4" />
+                                <p className="text-zinc-400 text-sm">choose image</p>
                               </div>
                             </div>
                           </div>
                         ) : (
                           <div className="space-y-4">
-                            {/* Image preview with enhanced crop overlay */}
-                            <div className="bg-black/20 rounded-2xl p-4">
+                            {/* Simple image preview */}
+                            <div className="bg-black/20 rounded-lg p-4">
                               <div 
                                 ref={containerRef}
-                                className="relative mx-auto bg-black/40 rounded-xl overflow-hidden select-none shadow-2xl"
+                                className="relative mx-auto bg-black/40 rounded-lg overflow-hidden"
                                 style={{
                                   width: imageDisplaySize.width,
                                   height: imageDisplaySize.height
@@ -1849,84 +2035,62 @@ export default function Profile() {
                                   draggable={false}
                                 />
                                 
-                                {/* Enhanced crop overlay */}
+                                {/* Crop overlay */}
                                 <div className="absolute inset-0">
-                                  {/* Dark overlay outside crop area with better opacity */}
                                   <div 
-                                    className="absolute inset-0 bg-black/70 backdrop-blur-[1px]"
+                                    className="absolute inset-0 bg-black/60"
                                     style={{
                                       clipPath: `polygon(0 0, 0 100%, ${cropArea.x}px 100%, ${cropArea.x}px ${cropArea.y}px, ${cropArea.x + cropArea.width}px ${cropArea.y}px, ${cropArea.x + cropArea.width}px ${cropArea.y + cropArea.height}px, ${cropArea.x}px ${cropArea.y + cropArea.height}px, ${cropArea.x}px 100%, 100% 100%, 100% 0)`
                                     }}
                                   />
                                   
-                                  {/* Crop selection box with improved styling */}
                                   <div
-                                    className="absolute border-2 border-white/90 cursor-move shadow-lg"
+                                    className="absolute border-2 border-white cursor-move"
                                     style={{
                                       left: cropArea.x,
                                       top: cropArea.y,
                                       width: cropArea.width,
-                                      height: cropArea.height,
-                                      boxShadow: '0 0 0 1px rgba(0,0,0,0.5), 0 4px 20px rgba(0,0,0,0.3)'
+                                      height: cropArea.height
                                     }}
                                     onMouseDown={(e) => handleCropMouseDown(e, 'move')}
                                   >
-                                    {/* Grid lines for better composition */}
-                                    <div className="absolute inset-0 opacity-30">
-                                      <div className="absolute w-full h-px bg-white top-1/3"></div>
-                                      <div className="absolute w-full h-px bg-white top-2/3"></div>
-                                      <div className="absolute h-full w-px bg-white left-1/3"></div>
-                                      <div className="absolute h-full w-px bg-white left-2/3"></div>
-                                    </div>
-                                    
-                                    {/* Enhanced corner handles */}
                                     <div 
-                                      className="absolute w-4 h-4 bg-white border-2 border-black/50 rounded-full -top-2 -left-2 cursor-nw-resize shadow-lg hover:bg-zinc-100 transition-colors"
+                                      className="absolute w-3 h-3 bg-white border border-black -top-1 -left-1 cursor-nw-resize"
                                       onMouseDown={(e) => handleCropMouseDown(e, 'nw')}
                                     />
                                     <div 
-                                      className="absolute w-4 h-4 bg-white border-2 border-black/50 rounded-full -top-2 -right-2 cursor-ne-resize shadow-lg hover:bg-zinc-100 transition-colors"
+                                      className="absolute w-3 h-3 bg-white border border-black -top-1 -right-1 cursor-ne-resize"
                                       onMouseDown={(e) => handleCropMouseDown(e, 'ne')}
                                     />
                                     <div 
-                                      className="absolute w-4 h-4 bg-white border-2 border-black/50 rounded-full -bottom-2 -left-2 cursor-sw-resize shadow-lg hover:bg-zinc-100 transition-colors"
+                                      className="absolute w-3 h-3 bg-white border border-black -bottom-1 -left-1 cursor-sw-resize"
                                       onMouseDown={(e) => handleCropMouseDown(e, 'sw')}
                                     />
                                     <div 
-                                      className="absolute w-4 h-4 bg-white border-2 border-black/50 rounded-full -bottom-2 -right-2 cursor-se-resize shadow-lg hover:bg-zinc-100 transition-colors"
+                                      className="absolute w-3 h-3 bg-white border border-black -bottom-1 -right-1 cursor-se-resize"
                                       onMouseDown={(e) => handleCropMouseDown(e, 'se')}
                                     />
                                   </div>
                                 </div>
                                 
-                                {/* Hidden canvas for export */}
                                 <canvas ref={canvasRef} className="hidden" />
                               </div>
                             </div>
                             
-                            {/* Enhanced crop controls */}
-                            <div className="flex items-center justify-between bg-black/20 rounded-xl p-3">
-                              <div className="text-xs text-zinc-500">
-                                Drag to reposition • Resize with corners
-                              </div>
-                              <div className="flex items-center space-x-2">
-                                <button
-                                  onClick={resetCrop}
-                                  className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-xs text-zinc-300 hover:text-white transition-all duration-200 flex items-center space-x-1"
-                                >
-                                  <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                                  </svg>
-                                  <span>Reset</span>
-                                </button>
-                                <button
-                                  onClick={() => fileInputRef.current?.click()}
-                                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-lg text-xs text-zinc-300 hover:text-white transition-all duration-200 flex items-center space-x-1"
-                                >
-                                  <PhotoIcon className="w-3 h-3" />
-                                  <span>Change</span>
-                                </button>
-                              </div>
+                            {/* Simple controls */}
+                            <div className="flex justify-end space-x-2">
+                              <button
+                                onClick={resetCrop}
+                                className="px-3 py-1 bg-zinc-800 hover:bg-zinc-700 rounded text-sm text-zinc-300 transition-colors"
+                              >
+                                reset
+                              </button>
+                              <button
+                                onClick={() => fileInputRef.current?.click()}
+                                className="px-3 py-1 bg-zinc-800 hover:bg-zinc-700 rounded text-sm text-zinc-300 transition-colors"
+                              >
+                                change
+                              </button>
                             </div>
                           </div>
                         )}
@@ -1940,15 +2104,18 @@ export default function Profile() {
                           aria-label="Upload cover image"
                         />
 
-                        {/* Optional description */}
-                        <textarea
-                          value={coverDescription}
-                          onChange={(e) => setCoverDescription(e.target.value)}
-                          placeholder="say something... (optional)"
-                          className="w-full h-16 bg-black/20 border border-zinc-800 rounded-xl px-3 py-3 text-sm placeholder:text-zinc-600 focus:outline-none focus:border-zinc-700 resize-none"
-                        />
+                        {/* Simple description */}
+                        <div>
+                          <textarea
+                            value={coverDescription}
+                            onChange={(e) => setCoverDescription(e.target.value)}
+                            placeholder="description (optional)"
+                            className="w-full h-16 bg-black/20 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500 resize-none"
+                            maxLength={280}
+                          />
+                        </div>
 
-                        {/* Action buttons */}
+                        {/* Simple buttons */}
                         <div className="flex space-x-3">
                           <button
                             onClick={() => setCreateStep('audio')}
@@ -1959,9 +2126,9 @@ export default function Profile() {
                           <button
                             onClick={handleSubmitCover}
                             disabled={!selectedFile || isSubmittingCover}
-                            className="flex-1 px-4 py-2 bg-white text-black rounded-lg text-sm font-medium hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="flex-1 px-4 py-2 bg-white text-black rounded-lg text-sm font-medium hover:bg-zinc-200 transition-colors disabled:opacity-50"
                           >
-                            {isSubmittingCover ? 'sharing...' : 'share'}
+                            {isSubmittingCover ? 'posting...' : 'post'}
                           </button>
                         </div>
                       </div>

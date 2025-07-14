@@ -8,6 +8,7 @@ import { db } from '@/lib/firebase';
 import ReviewCard from './ReviewCard';
 import { Review } from '@/types';
 import WriteReviewModal from './WriteReviewModal';
+import { useAuthContext } from './AuthProvider';
 
 interface Track {
   id: string;
@@ -26,17 +27,16 @@ interface SongModalProps {
 }
 
 export default function SongModal({ isOpen, onClose, track, reviews }: SongModalProps) {
-  const [user, setUser] = useState<{ username: string } | null>(null);
+  const { user } = useAuthContext();
   const [friends, setFriends] = useState<string[]>([]);
   const [userReview, setUserReview] = useState<Review | null>(null);
   const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
+  const [currentReviews, setCurrentReviews] = useState<Review[]>(reviews);
 
+  // Update current reviews when reviews prop changes
   useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
-  }, []);
+    setCurrentReviews(reviews);
+  }, [reviews]);
 
   useEffect(() => {
     const fetchFriends = async () => {
@@ -47,14 +47,14 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
         const friendsQuery = query(
           friendsRef,
           where('status', '==', 'accepted'),
-          where('participants', 'array-contains', user.username)
+          where('participantIds', 'array-contains', user.uid)
         );
         const friendsSnapshot = await getDocs(friendsQuery);
         
         const friendUsernames = friendsSnapshot.docs.map(doc => {
           const data = doc.data();
-          return data.participants.find((p: string) => p !== user.username);
-        });
+          return data.participants?.find((p: string) => p !== user.username) || '';
+        }).filter(Boolean);
 
         setFriends(friendUsernames);
       } catch (error) {
@@ -69,41 +69,81 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
     const checkUserReview = async () => {
       if (!user || !track) return;
 
+      console.log('🔍 Checking user review for track:', track.id, 'user:', user.uid);
+
       try {
         const reviewsRef = collection(db, 'reviews');
         const userReviewQuery = query(
           reviewsRef,
-          where('username', '==', user.username),
+          where('userId', '==', user.uid),
           where('trackId', '==', track.id)
         );
         const userReviewSnapshot = await getDocs(userReviewQuery);
         
         if (!userReviewSnapshot.empty) {
           const reviewData = userReviewSnapshot.docs[0].data();
-          setUserReview({
+          const userReviewData = {
             id: userReviewSnapshot.docs[0].id,
             ...reviewData
-          } as Review);
+          } as Review;
+          
+          console.log('✅ Found user review:', {
+            id: userReviewData.id,
+            rating: userReviewData.rating,
+            comment: userReviewData.comment
+          });
+          
+          setUserReview(userReviewData);
         } else {
+          console.log('❌ No user review found for this track');
           setUserReview(null);
         }
       } catch (error) {
-        console.error('Error checking user review:', error);
+        console.error('❌ Error checking user review:', error);
       }
     };
 
     checkUserReview();
-  }, [user, track]);
+  }, [user, track, currentReviews]); // Add currentReviews as dependency
+
+  const fetchFreshReviews = async () => {
+    if (!track) return;
+
+    console.log('🔄 Fetching fresh reviews for track:', track.id);
+
+    try {
+      const timestamp = Date.now();
+      const response = await fetch(`/api/reviews?trackId=${track.id}&_t=${timestamp}`);
+      if (response.ok) {
+        const freshReviews = await response.json();
+        console.log('✅ Fetched fresh reviews:', {
+          count: freshReviews.length,
+          reviews: freshReviews.map((r: Review) => ({
+            id: r.id,
+            rating: r.rating,
+            comment: r.comment,
+            username: r.username
+          }))
+        });
+        setCurrentReviews(freshReviews);
+      } else {
+        console.error('❌ Failed to fetch fresh reviews:', response.status);
+      }
+    } catch (error) {
+      console.error('❌ Error fetching fresh reviews:', error);
+    }
+  };
 
   const handleWriteReview = () => {
     if (!track) return;
     setIsWriteReviewOpen(true);
   };
 
-  const handleReviewSubmitted = () => {
-    // Refresh reviews here if needed
+  const handleReviewSubmitted = async () => {
+    // Fetch fresh reviews to update the modal immediately
+    await fetchFreshReviews();
     setIsWriteReviewOpen(false);
-    // Don't close the song modal automatically - let user decide
+    // Don't close the song modal - let user see their new review
   };
 
   // Convert track to Spotify format for WriteReviewModal
@@ -123,17 +163,17 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
     };
   };
 
-  // Calculate average rating
-  const averageRating = reviews.length > 0 
-    ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length 
+  // Calculate average rating using current reviews
+  const averageRating = currentReviews.length > 0 
+    ? currentReviews.reduce((sum, review) => sum + review.rating, 0) / currentReviews.length 
     : 0;
 
-  // Separate friends reviews from other reviews and sort by likes
-  const friendsReviews = reviews
+  // Separate friends reviews from other reviews and sort by likes using current reviews
+  const friendsReviews = currentReviews
     .filter(review => friends.includes(review.username))
-    .sort((a, b) => (b.likes || 0) - (a.likes || 0)); // Sort by likes descending
+    .sort((a, b) => (b.likes || 0) - (a.likes || 0));
   
-  const otherReviews = reviews
+  const otherReviews = currentReviews
     .filter(review => !friends.includes(review.username))
     .sort((a, b) => (b.likes || 0) - (a.likes || 0)); // Sort by likes descending
 
@@ -195,13 +235,13 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
                         </p>
                         
                         {/* Average Rating */}
-                        {reviews.length > 0 && (
+                        {currentReviews.length > 0 && (
                           <div className="flex items-center space-x-2 mt-2">
                             <div className="flex items-center space-x-1">
                               {renderStars(averageRating)}
                             </div>
                             <span className="text-sm text-zinc-400">
-                              {averageRating.toFixed(1)} ({reviews.length} review{reviews.length !== 1 ? 's' : ''})
+                              {averageRating.toFixed(1)} ({currentReviews.length} review{currentReviews.length !== 1 ? 's' : ''})
                             </span>
                           </div>
                         )}
@@ -267,7 +307,7 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
                 )}
 
                 {/* No Reviews Message */}
-                {reviews.length === 0 && (
+                {currentReviews.length === 0 && (
                   <div className="border-t border-white/10 p-6">
                     <p className="text-center text-zinc-500">
                       no reviews yet. be the first to review this song!
@@ -284,6 +324,7 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
         isOpen={isWriteReviewOpen}
         onClose={() => setIsWriteReviewOpen(false)}
         preselectedTrack={getSpotifyTrack()}
+        existingReview={userReview}
         onReviewSubmitted={handleReviewSubmitted}
       />
     </Transition>

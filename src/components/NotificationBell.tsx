@@ -27,7 +27,16 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
 
   useEffect(() => {
     const fetchNotifications = async () => {
-      if (!user) return;
+      if (!user) {
+        console.log('🔔 No user available, skipping notification fetch');
+        return;
+      }
+
+      if (!user.uid) {
+        console.error('🔔 User object missing UID:', user);
+        setFetchError('User authentication incomplete');
+        return;
+      }
 
       try {
         console.log('🔔 Fetching notifications for user:', user.uid);
@@ -56,11 +65,16 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
         }
       } catch (error) {
         console.error('🔔 Fetch error:', error);
-        setFetchError(error instanceof Error ? error.message : 'Unknown error');
+        // Provide more specific error messages
+        if (error instanceof TypeError && error.message.includes('Failed to fetch')) {
+          setFetchError('Network connection error - please check your internet connection');
+        } else {
+          setFetchError(error instanceof Error ? error.message : 'Unknown error');
+        }
       }
     };
 
-    if (user) {
+    if (user && user.uid) {
       fetchNotifications();
       // Poll for new notifications every 30 seconds
       const interval = setInterval(fetchNotifications, 30000);

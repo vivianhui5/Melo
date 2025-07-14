@@ -34,6 +34,7 @@ interface WriteReviewModalProps {
   isOpen: boolean;
   onClose: () => void;
   preselectedTrack?: SpotifyTrack | null;
+  existingReview?: Review | null; // Add existing review prop for editing
   onReviewSubmitted?: () => void;
   onTrackSelect?: (track: Track, reviews: Review[]) => void; // Add callback for track selection
 }
@@ -42,6 +43,7 @@ export default function WriteReviewModal({
   isOpen, 
   onClose, 
   preselectedTrack, 
+  existingReview,
   onReviewSubmitted,
   onTrackSelect 
 }: WriteReviewModalProps) {
@@ -60,8 +62,9 @@ export default function WriteReviewModal({
   // Get Spotify access token
   useEffect(() => {
     const getSpotifyToken = async () => {
-      const clientId = '5ef635a25d934d2893aabe08fe2216f4';
-      const clientSecret = 'REDACTED';
+      const clientId = process.env.SPOTIFY_CLIENT_ID;
+      const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
+
       
       try {
         const response = await fetch('https://accounts.spotify.com/api/token', {
@@ -116,6 +119,19 @@ export default function WriteReviewModal({
     }
   }, [preselectedTrack]);
 
+  // Handle existing review for editing
+  useEffect(() => {
+    if (existingReview) {
+      setRating(existingReview.rating);
+      setComment(existingReview.comment || '');
+      console.log('📝 Loading existing review for editing:', existingReview.trackName);
+    } else {
+      // Reset form when not editing
+      setRating(0);
+      setComment('');
+    }
+  }, [existingReview]);
+
   const resetForm = () => {
     setStep('search');
     setSearchQuery('');
@@ -164,39 +180,76 @@ export default function WriteReviewModal({
   };
 
   const handleSubmitReview = async () => {
-    if (!user || !selectedTrack || rating === 0) return;
+    const isEditing = !!existingReview;
+    
+    console.log(`🔍 ${isEditing ? 'Editing' : 'Creating'} review:`, {
+      track: selectedTrack?.name,
+      rating,
+      hasComment: !!comment,
+      isSubmitting,
+      existingReviewId: existingReview?.id
+    });
+
+    if (!user || !selectedTrack || rating === 0) {
+      console.log('❌ Submit blocked:', {
+        noUser: !user,
+        noTrack: !selectedTrack,
+        noRating: rating === 0
+      });
+      return;
+    }
 
     setIsSubmitting(true);
 
     try {
-      const response = await fetch('/api/reviews', {
-        method: 'POST',
+      const requestBody = {
+        uid: user.uid,
+        username: user.username,
+        trackId: selectedTrack.id,
+        trackName: selectedTrack.name,
+        artistName: selectedTrack.artists[0].name,
+        albumName: selectedTrack.album.name,
+        albumImage: selectedTrack.album.images[0]?.url,
+        rating,
+        comment
+      };
+
+      const url = isEditing ? `/api/reviews?id=${existingReview.id}` : '/api/reviews';
+      const method = isEditing ? 'PUT' : 'POST';
+
+      console.log('📤 API Request:', {
+        url,
+        method,
+        body: requestBody
+      });
+
+      const response = await fetch(url, {
+        method,
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          uid: user.uid,
-          username: user.username,
-          trackId: selectedTrack.id,
-          trackName: selectedTrack.name,
-          artistName: selectedTrack.artists[0].name,
-          albumName: selectedTrack.album.name,
-          albumImage: selectedTrack.album.images[0]?.url,
-          rating,
-          comment
-        })
+        body: JSON.stringify(requestBody)
+      });
+
+      console.log('📥 API Response:', {
+        status: response.status,
+        ok: response.ok
       });
 
       if (response.ok) {
+        const responseData = await response.json();
+        console.log('✅ Review operation successful:', responseData);
         onReviewSubmitted?.(); // Callback to refresh reviews
         onClose();
         resetForm();
       } else {
-        throw new Error('Failed to submit review');
+        const errorData = await response.text();
+        console.error('❌ API Error:', response.status, errorData);
+        throw new Error(`Failed to ${isEditing ? 'update' : 'submit'} review`);
       }
     } catch (error) {
-      console.error('Error submitting review:', error);
-      alert('Failed to submit review. Please try again.');
+      console.error(`❌ Error ${isEditing ? 'updating' : 'submitting'} review:`, error);
+      alert(`Failed to ${isEditing ? 'update' : 'submit'} review. Please try again.`);
     } finally {
       setIsSubmitting(false);
     }
@@ -265,7 +318,7 @@ export default function WriteReviewModal({
                 <div className="p-6">
                   <Dialog.Title className="text-lg font-light text-white mb-6 flex items-center space-x-3">
                     <StarIcon className="w-6 h-6" />
-                    <span>Write Review</span>
+                    <span>{existingReview ? 'Edit Review' : 'Write Review'}</span>
                   </Dialog.Title>
 
                   {/* Step 1: Search for Track */}
@@ -361,7 +414,10 @@ export default function WriteReviewModal({
                           disabled={rating === 0 || isSubmitting}
                           className="flex-1 px-4 py-2 bg-white text-black rounded-lg text-sm font-medium hover:bg-zinc-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          {isSubmitting ? 'Submitting...' : 'Submit Review'}
+                          {isSubmitting 
+                            ? (existingReview ? 'Updating...' : 'Submitting...') 
+                            : (existingReview ? 'Update Review' : 'Submit Review')
+                          }
                         </button>
                       </div>
                     </div>

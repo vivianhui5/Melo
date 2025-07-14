@@ -25,11 +25,10 @@ class GoogleEmbeddingsService {
     // Use the EMBEDDINGS-SPECIFIC service account credentials (melo-text-788)
     const credentials = {
       type: "service_account",
-      project_id: process.env.GOOGLE_CLOUD_PROJECT_ID || "daring-spirit-462521-v5",
-      private_key_id: process.env.GOOGLE_CLOUD_PRIVATE_KEY_ID || "305122ae9676c6c76512cf98f4b4a8120dcefd9a",
-      private_key: process.env.GOOGLE_CLOUD_PRIVATE_KEY || "REDACTED\n",
-      client_email: process.env.GOOGLE_CLOUD_CLIENT_EMAIL || "melo-text-788@daring-spirit-462521-v5.iam.gserviceaccount.com", // EMBEDDINGS service account
-      client_id: process.env.GOOGLE_CLOUD_CLIENT_ID || "103305962978562693025",
+      project_id: process.env.GOOGLE_CLOUD_PROJECT_ID,
+      private_key_id: process.env.GOOGLE_CLOUD_PRIVATE_KEY_ID,
+      private_key: process.env.GOOGLE_CLOUD_PRIVATE_KEY,
+      client_id: process.env.GOOGLE_CLOUD_CLIENT_ID,
       auth_uri: "https://accounts.google.com/o/oauth2/auth",
       token_uri: "https://oauth2.googleapis.com/token",
       auth_provider_x509_cert_url: "https://www.googleapis.com/oauth2/v1/certs",
@@ -37,6 +36,9 @@ class GoogleEmbeddingsService {
       universe_domain: "googleapis.com"
     };
 
+    if (!credentials.project_id) {
+      throw new Error('GOOGLE_CLOUD_PROJECT_ID is not set in environment variables.');
+    }
     this.projectId = credentials.project_id;
     this.location = 'us-central1';
 

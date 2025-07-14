@@ -216,6 +216,7 @@ export default function BrowsePage() {
                     cover={cover} 
                     currentUsername={user?.username || ''}
                     userSpotifyToken={user?.spotifyAccessToken}
+                    showAuthor={true}
                   />
                 ))}
               </div>

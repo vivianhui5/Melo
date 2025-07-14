@@ -17,6 +17,7 @@ interface CoverCardProps {
   userSpotifyToken?: string;
   onDelete?: (coverId: string) => void;
   onUpdate?: (coverId: string, newDescription: string) => void;
+  showAuthor?: boolean;
 }
 
 interface CoverAuthorInfo {
@@ -24,7 +25,7 @@ interface CoverAuthorInfo {
   spotifyImage?: string;
 }
 
-export default function CoverCard({ cover, currentUsername, userSpotifyToken, onDelete, onUpdate }: CoverCardProps) {
+export default function CoverCard({ cover, currentUsername, userSpotifyToken, onDelete, onUpdate, showAuthor = false }: CoverCardProps) {
   const router = useRouter();
   const [isLiked, setIsLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(cover.likes || 0);
@@ -93,14 +94,28 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
             username: userData.username,
             spotifyImage: userData.spotifyImage
           });
+        } else {
+          // Handle 404 or other errors gracefully - don't log as error
+          console.log(`User ${cover.username} not found, using fallback author info`);
+          setAuthorInfo({
+            username: cover.username,
+            spotifyImage: undefined
+          });
         }
-      } catch (error) {
-        console.error('Error fetching author info:', error);
+      } catch {
+        // Only log actual network errors, not 404s
+        console.log(`Could not fetch author info for ${cover.username}, using fallback`);
+        setAuthorInfo({
+          username: cover.username,
+          spotifyImage: undefined
+        });
       }
     };
 
-    fetchAuthorInfo();
-  }, [cover.username]);
+    if (showAuthor) {
+      fetchAuthorInfo();
+    }
+  }, [cover.username, showAuthor]);
 
   useEffect(() => {
     const fetchCoverData = async () => {
@@ -353,8 +368,8 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
 
   return (
     <div className="p-4 bg-black/20 rounded-lg">
-      {/* Author info at the top - only show if NOT your own cover */}
-      {!isOwnCover && (
+      {/* Author info at the top - only show if NOT your own cover AND showAuthor is true */}
+      {!isOwnCover && showAuthor && (
         <div className="flex items-center justify-between mb-4">
         <button
           onClick={() => router.push(`/profile/${authorInfo.username}`)}

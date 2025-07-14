@@ -106,6 +106,7 @@ export default function ImageSearchResults({ query, covers }: ImageSearchResults
               cover={cover}
               currentUsername=""
               userSpotifyToken=""
+              showAuthor={true}
             />
             
             {/* Score indicator */}

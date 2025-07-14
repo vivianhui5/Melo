@@ -2,15 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { doc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
-const SPOTIFY_CLIENT_ID = '5ef635a25d934d2893aabe08fe2216f4';
-const SPOTIFY_CLIENT_SECRET = 'REDACTED';
-const REDIRECT_URI = process.env.NODE_ENV === 'production' 
-  ? 'https://your-domain.com/api/spotify/callback'
-  : 'http://127.0.0.1:3000/api/spotify/callback';
+const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
+const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
 
-const BASE_URL = process.env.NODE_ENV === 'production' 
-  ? 'https://your-domain.com'
-  : 'http://127.0.0.1:3000';
+
+
 
 export async function GET(request: NextRequest) {
   console.log('🎵 Spotify callback received:', request.url);
@@ -20,7 +16,21 @@ export async function GET(request: NextRequest) {
   const state = searchParams.get('state');
   const error = searchParams.get('error');
 
+  // Handle both localhost and 127.0.0.1 by normalizing to localhost
+  const requestUrl = new URL(request.url);
+  const port = requestUrl.port || '3000';
+  const REDIRECT_URI = process.env.NODE_ENV === 'production' 
+    ? 'https://your-domain.com/api/spotify/callback'
+    : `http://localhost:${port}/api/spotify/callback`;
+  
+  const BASE_URL = process.env.NODE_ENV === 'production' 
+    ? 'https://your-domain.com'
+    : `http://localhost:${port}`;
+
+  console.log('🎵 Callback request from:', requestUrl.host);
   console.log('🎵 Callback parameters:', { code: !!code, state: !!state, error });
+  console.log('🎵 Using redirect URI:', REDIRECT_URI);
+  console.log('🎵 Using base URL:', BASE_URL);
 
   if (error) {
     console.error('🎵 Spotify authorization error:', error);

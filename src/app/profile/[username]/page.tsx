@@ -339,6 +339,7 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
                       cover={cover}
                       currentUsername={currentUser?.username || ''}
                       userSpotifyToken={currentUser?.spotifyAccessToken}
+                      showAuthor={true}
                       // No onDelete/onUpdate props - friend can't edit
                     />
                   </div>

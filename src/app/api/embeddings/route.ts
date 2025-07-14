@@ -226,7 +226,7 @@ export async function GET(request: NextRequest) {
     const weightedResults = similarCovers.map(cover => {
       const similarityScore = cover.similarity; // Already 0-1
       const likesScore = (cover.likes || 0) / maxLikes; // Normalize to 0-1
-      const weightedScore = (0.85 * similarityScore) + (0.15 * likesScore);
+      const weightedScore = (0.95 * similarityScore) + (0.05 * likesScore);
       
       return {
         ...cover,

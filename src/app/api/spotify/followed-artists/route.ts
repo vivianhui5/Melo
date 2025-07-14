@@ -13,8 +13,9 @@ interface SpotifyArtist {
   popularity: number;
 }
 
-const SPOTIFY_CLIENT_ID = '5ef635a25d934d2893aabe08fe2216f4';
-const SPOTIFY_CLIENT_SECRET = 'REDACTED';
+const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
+const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
+
 
 // Helper function to refresh Spotify token
 async function refreshSpotifyToken(refreshToken: string, username: string): Promise<string | null> {

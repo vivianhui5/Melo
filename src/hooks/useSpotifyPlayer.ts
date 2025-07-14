@@ -233,7 +233,8 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
     if (!accessToken || isInitializing || player) {
       if (!accessToken) {
         console.log('No access token provided');
-        setConnectionError('No access token');
+        // Don't set connection error immediately - user might be connecting for first time
+        setConnectionError(null);
       }
       return;
     }
@@ -247,6 +248,7 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
 
     console.log('Initializing Spotify player...');
     setIsInitializing(true);
+    setConnectionError(null); // Clear any previous errors
 
     const initializePlayer = async () => {
       try {
@@ -261,7 +263,11 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
         if (!testResponse.ok) {
           const errorText = await testResponse.text();
           console.error('Token validation failed:', testResponse.status, errorText);
-          setConnectionError(`Token invalid: ${testResponse.status}`);
+          if (testResponse.status === 401) {
+            setConnectionError('Please reconnect your Spotify account');
+          } else {
+            setConnectionError(`Token validation failed: ${testResponse.status}`);
+          }
           setIsInitializing(false);
           return;
         }
@@ -315,7 +321,7 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
 
       spotifyPlayer.addListener('authentication_error', ({ message }: SpotifyPlayerEvent) => {
         console.error('Spotify Player authentication error:', message);
-          setConnectionError(`Authentication failed - try reconnecting Spotify`);
+          setConnectionError('Please reconnect your Spotify account');
           setIsInitializing(false);
       });
 
@@ -328,22 +334,18 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
       spotifyPlayer.addListener('playback_error', ({ message }: SpotifyPlayerEvent) => {
         // Handle the specific "no list was loaded" error more gracefully
         if (message.includes('no list was loaded') || message.includes('Cannot perform operation')) {
-          console.log('🔄 Player initializing - handling "no list was loaded" gracefully');
-          
-          // Mark as not fully ready and retry initialization after delay
-          setIsFullyReady(false);
-          setConnectionError('Player initializing...');
-          
-          // Retry after a delay
-          setTimeout(() => {
-            console.log('🔄 Retrying player initialization after initialization delay');
-            setIsFullyReady(true);
-            setConnectionError(null);
-          }, 3000);
+            console.log('🔄 Player initializing - handling "no list was loaded" gracefully');
+            
+            // Don't show error message for common initialization issues
+            // Just log it and continue
+            return;
         } else {
           // Other playback errors - show them but don't retry automatically
-          console.error('Spotify Player playback error:', message);
+            console.log('🎵 Playback error:', message);
+            // Only set connection error for serious issues, not initialization problems
+            if (!message.includes('initialization') && !message.includes('not ready')) {
           setConnectionError(`Playback error: ${message}`);
+            }
         }
       });
 
@@ -405,7 +407,7 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
 
       } catch (error) {
         console.error('Failed to initialize Spotify player:', error);
-        setConnectionError(error instanceof Error ? error.message : 'Unknown error');
+        setConnectionError(error instanceof Error ? error.message : 'Failed to initialize player');
         setIsInitializing(false);
       }
     };
@@ -432,122 +434,43 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
   }, [accessToken, loadSpotifySDK, onPlayerReady, onPlayerStateChange, isInitializing, player]);
 
   const playTrack = useCallback(async (trackUri: string, startPosition?: number, clip?: AudioClip) => {
-    if (!accessToken || !deviceId || !isFullyReady) {
-      console.log('playTrack failed: not fully ready', { 
-        accessToken: !!accessToken, 
-        deviceId,
-        isReady,
-        isFullyReady
-      });
+    console.log('🎵 playTrack called:', { trackUri, startPosition, isReady, isFullyReady, deviceId });
+    
+    if (!player) {
+      console.log('❌ playTrack failed: no player instance');
       return;
     }
 
-    console.log('🎵 Attempting to play track:', { 
-      trackUri, 
-      startPosition, 
-      clip: clip ? {
-        startTime: clip.startTime,
-        endTime: clip.endTime,
-        duration: clip.duration
-      } : null,
-      deviceId,
-      isFullyReady
-    });
+    if (!isReady || !deviceId) {
+      console.log('❌ playTrack failed: player not ready or no device ID');
+      return;
+    }
+
+    // Allow scrubbing to different positions on the same track
+    if (isPlaying && currentClip?.trackUri === trackUri && clip && currentClip) {
+      const isSamePosition = Math.abs((currentClip.startTime * 1000) - (startPosition || 0)) < 1000; // Within 1 second
+      if (isSamePosition) {
+        console.log('🎵 Same track and position already playing, skipping...');
+        return;
+      }
+    }
 
     try {
-      // If something is currently playing, pause it first
-      if (isPlaying && player) {
-        console.log('⏸️ Pausing current track before starting new one...');
-        await player.pause();
-        // Clear the current clip monitoring
-        setCurrentClip(null);
-        // Brief delay to ensure pause takes effect
-        await new Promise(resolve => setTimeout(resolve, 150));
-      }
-
-      // Set the new clip for monitoring BEFORE starting playback
-      if (clip) {
-        console.log('🎯 Setting clip for monitoring:', {
-          startTime: clip.startTime,
-          endTime: clip.endTime,
-          duration: clip.duration
-        });
-        setCurrentClip(clip);
-      } else {
-        setCurrentClip(null);
-      }
-
-      // First, ensure our device is active by transferring playback to it
-      console.log('🔄 Transferring playback to our device...');
+      console.log('🎵 Setting current clip and stopping previous playback...');
       
-      // Check if device is already active by getting current playback state
-      let deviceCheckResponse;
-      try {
-        deviceCheckResponse = await fetch('https://api.spotify.com/v1/me/player', {
-          headers: { 'Authorization': `Bearer ${accessToken}` }
-        });
-        
-        if (deviceCheckResponse.ok) {
-          const playbackState = await deviceCheckResponse.json();
-          console.log('🎵 Current playback state:', {
-            device: playbackState?.device?.id,
-            isActive: playbackState?.device?.is_active,
-            ourDeviceId: deviceId
-          });
-          
-          // If the device is not our device or not active, transfer playback
-          if (!playbackState?.device || playbackState.device.id !== deviceId || !playbackState.device.is_active) {
-            console.log('🔄 Device not active, transferring playback...');
-            
-            const transferResponse = await fetch('https://api.spotify.com/v1/me/player', {
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${accessToken}`
-              },
-              body: JSON.stringify({
-                device_ids: [deviceId],
-                play: false // Don't start playing yet
-              })
-            });
+      // Clear the current clip first to stop monitoring
+        setCurrentClip(null);
+      
+      // Stop any current playback first
+      await player.pause();
+      
+      // Small delay to ensure previous playback is stopped and clip monitoring is cleared
+      await new Promise(resolve => setTimeout(resolve, 100));
 
-            if (!transferResponse.ok) {
-              console.log('⚠️ Device transfer failed, but continuing...');
-            } else {
-              console.log('✅ Device transfer successful, waiting for activation...');
-              // Extended wait for device to become fully active
-              await new Promise(resolve => setTimeout(resolve, 1500));
-            }
-          } else {
-            console.log('✅ Device already active');
-          }
-        }
-      } catch {
-        console.log('⚠️ Device check failed, attempting transfer anyway...');
-        
-        const transferResponse = await fetch('https://api.spotify.com/v1/me/player', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${accessToken}`
-          },
-          body: JSON.stringify({
-            device_ids: [deviceId],
-            play: false // Don't start playing yet
-          })
-        });
+      // Set the new clip after clearing the old one
+      setCurrentClip(clip || null);
 
-        if (!transferResponse.ok) {
-          console.log('⚠️ Device transfer failed, continuing anyway...');
-        } else {
-          console.log('✅ Device transfer successful');
-          // Extended delay after device transfer to ensure it's fully ready
-          await new Promise(resolve => setTimeout(resolve, 800));
-        }
-      }
-
-      // Now start playback
-      console.log('▶️ Starting playback...');
+      console.log('🎵 Starting new track playback...');
       const response = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
         method: 'PUT',
         headers: {
@@ -560,8 +483,6 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
         })
       });
 
-      console.log('Play track response:', response.status, response.statusText);
-
       if (!response.ok) {
         const errorText = await response.text();
         console.error('Play track error response:', errorText);
@@ -571,15 +492,12 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
         } else if (response.status === 403) {
           setConnectionError('Premium account required');
         } else if (response.status === 502 || errorText.includes('no list was loaded')) {
-          // Handle the "no list was loaded" error specifically
-          console.log('🔄 Retrying with extended initialization delay...');
+          // Handle the "no list was loaded" error specifically - this is common during initialization
+          console.log('🔄 Player still initializing, will retry automatically...');
           
-          // Mark as not fully ready and retry after a longer delay
-          setIsFullyReady(false);
-          
+          // Don't show error message immediately, just retry silently
           setTimeout(async () => {
-            console.log('🔄 Retrying playback after delay...');
-            setIsFullyReady(true);
+            console.log('🔄 Retrying playback after initialization delay...');
             
             try {
               // Retry the same operation
@@ -599,18 +517,24 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
                 console.log('✅ Retry successful');
                 setConnectionError(null);
               } else {
-                console.error('❌ Retry failed:', retryResponse.status);
-                setConnectionError('Playback initialization failed - try refreshing');
+                console.log('❌ Retry failed:', retryResponse.status);
+                // Only show error after retry fails
+                setConnectionError('Player not ready - try again in a moment');
               }
             } catch (retryError) {
               console.error('❌ Retry error:', retryError);
-              setConnectionError('Playback initialization failed - try refreshing');
+              setConnectionError('Player not ready - try again in a moment');
             }
           }, 2000);
           
           return;
         } else {
-          setConnectionError(`Playback failed: ${response.status}`);
+          // For other errors, show them but make them less scary
+          if (response.status === 401) {
+            setConnectionError('Please reconnect your Spotify account');
+          } else {
+            setConnectionError(`Playback failed (${response.status}) - try again`);
+          }
         }
         
         throw new Error(`Failed to start playback: ${response.status} ${errorText}`);
@@ -624,10 +548,14 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
       
       // If it's the "no list was loaded" error, provide helpful feedback
       if (error instanceof Error && error.message.includes('no list was loaded')) {
-        setConnectionError('Player not ready - try refreshing the page');
+        // Don't show error immediately - this is common during first load
+        console.log('🔄 Player still initializing - this is normal');
+      } else {
+        // For other errors, show user-friendly message
+        console.log('🎵 Playback error - will retry automatically');
       }
     }
-  }, [accessToken, deviceId, isReady, isFullyReady, isPlaying, player]);
+  }, [accessToken, deviceId, isReady, isFullyReady, isPlaying, player, currentClip]);
 
   const pauseTrack = useCallback(async () => {
     if (!player) {

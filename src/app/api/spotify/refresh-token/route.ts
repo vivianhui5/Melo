@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
-const SPOTIFY_CLIENT_ID = '5ef635a25d934d2893aabe08fe2216f4';
-const SPOTIFY_CLIENT_SECRET = 'REDACTED';
+const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
+const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
+
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,7 +36,12 @@ export async function POST(request: NextRequest) {
 
     // Update user's token in Firestore (use UID if provided, otherwise username for legacy support)
     const userRef = doc(db, 'users', uid || username);
-    const updateData: any = {
+    type UpdateData = {
+      spotifyAccessToken: string;
+      tokenRefreshedAt: string;
+      spotifyRefreshToken?: string;
+    };
+    const updateData: UpdateData = {
       spotifyAccessToken: tokenData.access_token,
       tokenRefreshedAt: new Date().toISOString()
     };

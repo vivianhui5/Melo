@@ -185,6 +185,7 @@ export default function SemanticSearchResults({ query }: SemanticSearchResultsPr
                 cover={cover}
                 currentUsername=""
                 userSpotifyToken=""
+                showAuthor={true}
               />
               
               {/* Weighted score indicator */}

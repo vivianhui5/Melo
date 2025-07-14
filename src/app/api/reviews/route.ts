@@ -148,34 +148,71 @@ export async function PUT(request: Request) {
     const body = await request.json();
     const { uid, username, rating, comment } = body;
 
+    console.log('🔍 PUT /api/reviews - Debug:', {
+      id,
+      uid,
+      username,
+      rating,
+      comment,
+      hasId: !!id,
+      hasUid: !!uid,
+      hasUsername: !!username
+    });
+
     if (!id || (!uid && !username)) {
+      console.log('❌ Missing required fields for PUT request');
       return NextResponse.json({ error: 'Missing review ID or user identifier' }, { status: 400 });
     }
 
     // Get review data first to check ownership
     const reviewDoc = await getDoc(doc(db, 'reviews', id));
     if (!reviewDoc.exists()) {
+      console.log('❌ Review not found:', id);
       return NextResponse.json({ error: 'Review not found' }, { status: 404 });
     }
 
     const reviewData = reviewDoc.data();
+    console.log('📄 Existing review data:', {
+      id,
+      userId: reviewData.userId,
+      username: reviewData.username,
+      currentRating: reviewData.rating,
+      currentComment: reviewData.comment
+    });
     
     // Check if user owns this review (check both UID and username for compatibility)
     const isOwner = uid ? reviewData.userId === uid : reviewData.username === username;
     
     if (!isOwner) {
+      console.log('❌ Unauthorized update attempt:', {
+        requestUid: uid,
+        requestUsername: username,
+        reviewUserId: reviewData.userId,
+        reviewUsername: reviewData.username
+      });
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 
-    // Update the review
-    await updateDoc(doc(db, 'reviews', id), {
+    const updateData = {
       rating: rating,
-      comment: comment || ''
-    });
+      comment: comment || '',
+      updatedAt: new Date().toISOString()
+    };
 
-    return NextResponse.json({ message: 'Review updated successfully' });
+    console.log('📝 Updating review with:', updateData);
+
+    // Update the review
+    await updateDoc(doc(db, 'reviews', id), updateData);
+
+    console.log('✅ Review updated successfully:', id);
+
+    return NextResponse.json({ 
+      message: 'Review updated successfully',
+      id,
+      ...updateData
+    });
   } catch (error) {
-    console.error('Error updating review:', error);
+    console.error('❌ Error updating review:', error);
     return NextResponse.json({ error: 'Failed to update review' }, { status: 500 });
   }
 } 

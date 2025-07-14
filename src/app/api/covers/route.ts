@@ -180,10 +180,15 @@ export async function GET(request: NextRequest) {
     }
 
     const snapshot = await getDocs(coversQuery);
-    const covers = snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    })) as Array<{ id: string; createdAt: string; [key: string]: unknown }>;
+    const covers = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        ...data,
+        // Properly handle Firestore timestamp conversion
+        createdAt: data.createdAt?.toDate?.().toISOString() || data.createdAt || new Date().toISOString()
+      };
+    }) as Array<{ id: string; createdAt: string; [key: string]: unknown }>;
 
     // Sort on client side for uid/username/trackId queries
     if (uid || username || trackId) {

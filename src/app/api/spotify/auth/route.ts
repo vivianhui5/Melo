@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const SPOTIFY_CLIENT_ID = '5ef635a25d934d2893aabe08fe2216f4';
-const REDIRECT_URI = process.env.NODE_ENV === 'production' 
-  ? 'https://your-domain.com/api/spotify/callback'
-  : 'http://127.0.0.1:3000/api/spotify/callback';
+const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
+
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -13,6 +11,16 @@ export async function GET(request: NextRequest) {
   if (!username && !uid) {
     return NextResponse.json({ error: 'User identifier is required' }, { status: 400 });
   }
+
+  // Handle both localhost and 127.0.0.1 by normalizing to localhost
+  const requestUrl = new URL(request.url);
+  const port = requestUrl.port || '3000';
+  const REDIRECT_URI = process.env.NODE_ENV === 'production' 
+    ? 'https://your-domain.com/api/spotify/callback'
+    : `http://localhost:${port}/api/spotify/callback`;
+
+  console.log('🎵 Auth request from:', requestUrl.host);
+  console.log('🎵 Using redirect URI:', REDIRECT_URI);
 
   const scopes = [
     'user-read-private',
@@ -29,6 +37,9 @@ export async function GET(request: NextRequest) {
 
   const state = btoa(JSON.stringify({ username, uid }));
 
+  if (!SPOTIFY_CLIENT_ID) {
+    return NextResponse.json({ error: 'Spotify client ID is not set in environment variables.' }, { status: 500 });
+  }
   const authUrl = new URL('https://accounts.spotify.com/authorize');
   authUrl.searchParams.append('response_type', 'code');
   authUrl.searchParams.append('client_id', SPOTIFY_CLIENT_ID);

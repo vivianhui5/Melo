@@ -3,7 +3,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { PlayIcon, PauseIcon } from '@heroicons/react/24/solid';
 import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
-import Link from 'next/link';
 import SongModal from '@/components/SongModal';
 import WriteReviewModal from '@/components/WriteReviewModal';
 import { useAllCovers } from '@/hooks/useAllCovers';
@@ -349,8 +348,8 @@ export default function Home() {
     
     // Get Spotify access token
     const getSpotifyToken = async () => {
-      const clientId = '5ef635a25d934d2893aabe08fe2216f4';
-      const clientSecret = 'REDACTED';
+      const clientId = process.env.SPOTIFY_CLIENT_ID;
+      const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
       
       try {
         const response = await fetch('https://accounts.spotify.com/api/token', {
@@ -377,9 +376,34 @@ export default function Home() {
   // Fetch personalized Spotify recommendations with caching
   useEffect(() => {
     const fetchSpotifyRecommendations = async () => {
-      if (!user || activeTab !== 'for you' || !user.spotifyId) return;
+      if (!user || activeTab !== 'for you') return;
 
       console.log('🎵 Starting Spotify recommendations fetch for user:', user.username);
+      
+      // If user doesn't have Spotify connected, fetch generic new releases
+      if (!user.spotifyId) {
+        console.log('🎵 User not connected to Spotify, fetching generic new releases...');
+        setIsLoadingSpotify(true);
+        setSpotifyError(null);
+        
+        try {
+          const response = await fetch('/api/spotify/generic-new-releases');
+          if (response.ok) {
+            const data = await response.json();
+            setNewMusicTracks(data.tracks || []);
+            setOnRepeatTracks([]); // Clear on repeat tracks for non-connected users
+          } else {
+            console.error('Failed to fetch generic new releases');
+            setSpotifyError('Unable to load music recommendations');
+          }
+        } catch (error) {
+          console.error('Error fetching generic new releases:', error);
+          setSpotifyError('Unable to load music recommendations');
+        } finally {
+          setIsLoadingSpotify(false);
+        }
+        return;
+      }
       
       // Check cache first for both new releases and top tracks
       const newReleasesCacheKey = getNewReleasesCacheKey(user.username);
@@ -415,7 +439,8 @@ export default function Home() {
             setCachedData(newReleasesCacheKey, tracks, user.username);
           } else {
             const errorData = await newMusicResponse.json();
-            console.error('❌ New releases error:', errorData);
+            console.log('📱 New releases error (not critical):', errorData);
+            // Don't show error for new releases - just skip it
           }
         } else {
           console.log('📦 Using cached new releases data');
@@ -437,7 +462,16 @@ export default function Home() {
             setCachedData(topTracksCacheKey, tracks, user.username);
           } else {
             const errorData = await topTracksResponse.json();
-            console.error('❌ Top tracks error:', errorData);
+            console.log('📱 Top tracks error (not critical):', errorData);
+            // For first-time users or connection issues, show helpful message
+            if (topTracksResponse.status === 400 || errorData.error?.includes('not connected')) {
+              setSpotifyError('Connect Spotify to see your personalized recommendations');
+            } else if (topTracksResponse.status === 401) {
+              setSpotifyError('Please reconnect your Spotify account');
+            } else {
+              // Don't show scary error messages for other issues
+              console.log('📱 Top tracks temporarily unavailable, will retry later');
+            }
           }
         } else {
           console.log('📦 Using cached top tracks data');
@@ -445,7 +479,8 @@ export default function Home() {
         }
       } catch (error) {
         console.error('❌ Error fetching Spotify recommendations:', error);
-        setSpotifyError('Failed to load personalized recommendations');
+        // Show user-friendly message instead of technical error
+        setSpotifyError('Having trouble loading your music - try refreshing');
       } finally {
         setIsLoadingSpotify(false);
       }
@@ -616,15 +651,81 @@ export default function Home() {
         {activeTab === 'for you' && (
           <>
             {!user.spotifyId ? (
-              <div className="text-center py-12">
-                <h2 className="text-lg font-light mb-4 text-zinc-300">Connect Spotify for Personalized Recommendations</h2>
-                <p className="text-zinc-500 mb-6">Link your Spotify account to get music tailored just for you</p>
-                <Link
-                  href="/profile"
-                  className="inline-block px-6 py-3 bg-green-500/20 hover:bg-green-500/30 border border-green-500/30 rounded-lg text-green-400 transition-colors"
-                >
-                  Connect Spotify
-                </Link>
+              <div className="space-y-8">
+                {/* Connect Spotify Banner */}
+                <div className="text-center py-8 bg-gradient-to-r from-green-500/10 to-green-400/10 rounded-xl border border-green-500/20">
+                  <h2 className="text-lg font-light mb-2 text-green-400">Connect Spotify for Personalized Music</h2>
+                  <p className="text-zinc-500 mb-4 text-sm">Get recommendations tailored just for you</p>
+                  <a
+                    href={`/api/spotify/auth?username=${user.username}&uid=${user.uid}`}
+                    className="inline-block px-6 py-3 bg-green-500 hover:bg-green-600 rounded-lg text-white font-medium transition-colors"
+                  >
+                    Connect Spotify
+                  </a>
+                </div>
+
+                {/* Generic New Releases */}
+                <div>
+                  <h2 className="text-sm font-light mb-6 tracking-wide text-zinc-500">
+                    new releases
+                  </h2>
+                  {isLoadingSpotify ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {[...Array(6)].map((_, i) => (
+                        <div key={i} className="bg-black/10 rounded-lg p-4 animate-pulse">
+                          <div className="flex items-start space-x-4">
+                            <div className="w-20 h-20 bg-zinc-700 rounded flex-shrink-0"></div>
+                            <div className="flex-grow space-y-2">
+                              <div className="h-4 bg-zinc-700 rounded w-3/4"></div>
+                              <div className="h-3 bg-zinc-700 rounded w-1/2"></div>
+                              <div className="h-3 bg-zinc-700 rounded w-2/3"></div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : spotifyError ? (
+                    <div className="text-center py-8">
+                      <p className="text-red-400 mb-2">{spotifyError}</p>
+                      <p className="text-zinc-600 text-sm">Unable to load music recommendations</p>
+                    </div>
+                  ) : newMusicTracks.length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {newMusicTracks.slice(0, 6).map((track) => (
+                        <div
+                          key={track.id}
+                          className="group relative bg-black/20 rounded-lg overflow-hidden transition-all duration-300 hover:bg-black/30 hover:scale-105"
+                        >
+                          <div className="flex items-start space-x-4 p-4">
+                            <div className="relative w-20 h-20 flex-shrink-0">
+                              <img
+                                src={track.albumImage}
+                                alt={track.albumName}
+                                className="w-full h-full object-cover rounded transition-all duration-300"
+                              />
+                              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                                <PlayIcon className="w-6 h-6 text-white" />
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => handlePersonalizedTrackClick(track)}
+                              className="flex-grow min-w-0 text-left"
+                            >
+                              <h3 className="text-sm font-light mb-1 truncate">{track.trackName}</h3>
+                              <p className="text-xs text-zinc-500 mb-1">{track.artistName}</p>
+                              <p className="text-xs text-zinc-600">{track.albumName}</p>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-center py-8">
+                      <p className="text-zinc-600 text-sm">Unable to load new releases at the moment.</p>
+                      <p className="text-zinc-700 text-xs mt-1">Try refreshing the page or check back later.</p>
+                    </div>
+                  )}
+                </div>
               </div>
             ) : isLoadingSpotify ? (
               <div className="text-center py-12">
