@@ -15,8 +15,8 @@ export async function GET(request: NextRequest) {
   // Handle both localhost and 127.0.0.1 by normalizing to localhost
   const requestUrl = new URL(request.url);
   const port = requestUrl.port || '3000';
-  const REDIRECT_URI = process.env.NODE_ENV === 'production' 
-    ? 'https://melo-i8g9.vercel.app/api/spotify/callback'
+  const REDIRECT_URI = process.env.NODE_ENV === 'production'
+    ? 'https://melo-six.vercel.app/api/spotify/callback'
     : `http://localhost:${port}/api/spotify/callback`;
 
   console.log('🎵 Auth request from:', requestUrl.host);
