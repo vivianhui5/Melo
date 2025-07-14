@@ -9,7 +9,7 @@ import {
   signOut,
   updateProfile
 } from 'firebase/auth';
-import { doc, setDoc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 
 interface UserData {
@@ -101,9 +101,12 @@ export function useAuth() {
     try {
       setAuthState(prev => ({ ...prev, loading: true, error: null }));
       
-      // Check if username is already taken
-      const usernameQuery = await getDoc(doc(db, 'usernames', username));
-      if (usernameQuery.exists()) {
+      // Check if username is already taken by querying users collection
+      const usersRef = collection(db, 'users');
+      const usernameQuery = query(usersRef, where('username', '==', username));
+      const usernameSnapshot = await getDocs(usernameQuery);
+      
+      if (!usernameSnapshot.empty) {
         throw new Error('Username already taken');
       }
 
@@ -116,7 +119,7 @@ export function useAuth() {
         displayName: username
       });
 
-      // Create user document in Firestore
+      // Create user document in Firestore using UID as document ID
       const userData: UserData = {
         uid: firebaseUser.uid,
         email: firebaseUser.email || '',
@@ -126,12 +129,6 @@ export function useAuth() {
       };
 
       await setDoc(doc(db, 'users', firebaseUser.uid), userData);
-      
-      // Reserve the username
-      await setDoc(doc(db, 'usernames', username), {
-        uid: firebaseUser.uid,
-        createdAt: new Date().toISOString()
-      });
 
       setAuthState({
         user: userData,

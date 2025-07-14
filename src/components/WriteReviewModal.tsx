@@ -57,59 +57,39 @@ export default function WriteReviewModal({
   const [hoveredRating, setHoveredRating] = useState(0);
   const [comment, setComment] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [accessToken, setAccessToken] = useState('');
+  // const [accessToken, setAccessToken] = useState(''); // Removed - using server-side API instead
 
   // Get Spotify access token
   useEffect(() => {
-    const getSpotifyToken = async () => {
-      const clientId = process.env.SPOTIFY_CLIENT_ID;
-      const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
-
-      
-      try {
-        const response = await fetch('https://accounts.spotify.com/api/token', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': 'Basic ' + btoa(clientId + ':' + clientSecret)
-          },
-          body: 'grant_type=client_credentials'
-        });
-        
-        const data = await response.json();
-        setAccessToken(data.access_token);
-      } catch (error) {
-        console.error('Error getting Spotify token:', error);
-      }
-    };
-
-    getSpotifyToken();
+    // Remove client-side Spotify token fetching - this should be handled server-side
+    // Client-side code cannot access SPOTIFY_CLIENT_SECRET for security reasons
+    // Use your API endpoints instead for Spotify search functionality
   }, []);
 
   // Search tracks when query changes
   useEffect(() => {
     const searchTracks = async () => {
-      if (!debouncedQuery || !accessToken) return;
-
+      if (!debouncedQuery) {
+        setSearchResults([]);
+        return;
+      }
+      
       try {
-        const response = await fetch(
-          `https://api.spotify.com/v1/search?q=${encodeURIComponent(debouncedQuery)}&type=track&limit=8`,
-          {
-            headers: {
-              'Authorization': `Bearer ${accessToken}`
-            }
-          }
-        );
+        const response = await fetch(`/api/spotify/search?q=${encodeURIComponent(debouncedQuery)}`);
+        if (!response.ok) {
+          throw new Error('Failed to search tracks');
+        }
         
         const data = await response.json();
-        setSearchResults(data.tracks.items);
+        setSearchResults(data.tracks?.items || []);
       } catch (error) {
         console.error('Error searching tracks:', error);
+        setSearchResults([]);
       }
     };
 
     searchTracks();
-  }, [debouncedQuery, accessToken]);
+  }, [debouncedQuery]);
 
   // Handle preselected track
   useEffect(() => {

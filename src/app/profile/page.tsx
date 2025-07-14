@@ -379,7 +379,7 @@ function Profile() {
   const [debouncedTrackQuery] = useDebounce(trackSearchQuery, 500);
   const [trackSearchResults, setTrackSearchResults] = useState<SpotifyTrack[]>([]);
   const [selectedTrack, setSelectedTrack] = useState<SpotifyTrack | null>(null);
-  const [accessToken, setAccessToken] = useState('');
+  // const [accessToken, setAccessToken] = useState(''); // Removed - using server-side API instead
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [coverDescription, setCoverDescription] = useState('');
@@ -1256,55 +1256,35 @@ function Profile() {
 
   // Get Spotify access token for search
   useEffect(() => {
-    const getSpotifyToken = async () => {
-      const clientId = process.env.SPOTIFY_CLIENT_ID;
-      const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
-
-      
-      try {
-        const response = await fetch('https://accounts.spotify.com/api/token', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': 'Basic ' + btoa(clientId + ':' + clientSecret)
-          },
-          body: 'grant_type=client_credentials'
-        });
-        
-        const data = await response.json();
-        setAccessToken(data.access_token);
-      } catch (error) {
-        console.error('Error getting Spotify token:', error);
-      }
-    };
-
-    getSpotifyToken();
+    // Remove client-side Spotify token fetching - this should be handled server-side
+    // Client-side code cannot access SPOTIFY_CLIENT_SECRET for security reasons
+    // Use your API endpoints instead for Spotify search functionality
   }, []);
 
   // Search tracks when query changes
   useEffect(() => {
     const searchTracks = async () => {
-      if (!debouncedTrackQuery || !accessToken) return;
-
+      if (!debouncedTrackQuery) {
+        setTrackSearchResults([]);
+        return;
+      }
+      
       try {
-        const response = await fetch(
-          `https://api.spotify.com/v1/search?q=${encodeURIComponent(debouncedTrackQuery)}&type=track&limit=8`,
-          {
-            headers: {
-              'Authorization': `Bearer ${accessToken}`
-            }
-          }
-        );
+        const response = await fetch(`/api/spotify/search?q=${encodeURIComponent(debouncedTrackQuery)}`);
+        if (!response.ok) {
+          throw new Error('Failed to search tracks');
+        }
         
         const data = await response.json();
-        setTrackSearchResults(data.tracks.items);
+        setTrackSearchResults(data.tracks?.items || []);
       } catch (error) {
         console.error('Error searching tracks:', error);
+        setTrackSearchResults([]);
       }
     };
 
     searchTracks();
-  }, [debouncedTrackQuery, accessToken]);
+  }, [debouncedTrackQuery]);
 
   // Initialize audio clip when track is selected
   useEffect(() => {

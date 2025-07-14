@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
 export async function GET(
@@ -28,18 +28,14 @@ export async function GET(
         userData = userDoc.data();
       }
     } else {
-      // Username lookup - first get UID from username
-      const usernameRef = doc(db, 'usernames', username);
-      const usernameDoc = await getDoc(usernameRef);
+      // Username lookup - query users collection by username
+      const usersRef = collection(db, 'users');
+      const usernameQuery = query(usersRef, where('username', '==', username));
+      const usernameSnapshot = await getDocs(usernameQuery);
       
-      if (usernameDoc.exists()) {
-        const uid = usernameDoc.data().uid;
-        const userRef = doc(db, 'users', uid);
-        userDoc = await getDoc(userRef);
-        
-        if (userDoc.exists()) {
-          userData = userDoc.data();
-        }
+      if (!usernameSnapshot.empty) {
+        userDoc = usernameSnapshot.docs[0];
+        userData = userDoc.data();
       }
     }
 

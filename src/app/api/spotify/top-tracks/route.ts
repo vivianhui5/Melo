@@ -20,7 +20,7 @@ const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
 
 
 // Helper function to refresh Spotify token
-async function refreshSpotifyToken(refreshToken: string, username: string): Promise<string | null> {
+async function refreshSpotifyToken(refreshToken: string, uid: string): Promise<string | null> {
   try {
     console.log('Refreshing Spotify token for top tracks...');
     const response = await fetch('https://accounts.spotify.com/api/token', {
@@ -43,7 +43,7 @@ async function refreshSpotifyToken(refreshToken: string, username: string): Prom
     const tokenData = await response.json();
     
     // Update the user's access token in Firestore
-    const userRef = doc(db, 'users', username);
+    const userRef = doc(db, 'users', uid);
     await updateDoc(userRef, {
       spotifyAccessToken: tokenData.access_token,
       // Refresh token might be updated too
@@ -59,7 +59,7 @@ async function refreshSpotifyToken(refreshToken: string, username: string): Prom
 }
 
 // Helper function to make authenticated Spotify API calls with automatic token refresh and rate limit handling
-async function makeSpotifyRequest(url: string, accessToken: string, refreshToken: string, username: string): Promise<Response | null> {
+async function makeSpotifyRequest(url: string, accessToken: string, refreshToken: string, uid: string): Promise<Response | null> {
   console.log(`Making Spotify request to: ${url}`);
   
   const maxRetries = 3;
@@ -94,7 +94,7 @@ async function makeSpotifyRequest(url: string, accessToken: string, refreshToken
     // Handle token expiration (401)
     if (response.status === 401 && refreshToken && retryCount === 0) {
       console.log('Access token expired for top tracks, attempting refresh...');
-      const newAccessToken = await refreshSpotifyToken(refreshToken, username);
+      const newAccessToken = await refreshSpotifyToken(refreshToken, uid);
       
       if (newAccessToken) {
         console.log('Token refresh successful, retrying request...');
@@ -124,15 +124,15 @@ async function makeSpotifyRequest(url: string, accessToken: string, refreshToken
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const username = searchParams.get('username');
+  const uid = searchParams.get('uid');
 
-  if (!username) {
-    return NextResponse.json({ error: 'Username is required' }, { status: 400 });
+  if (!uid) {
+    return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
   }
 
   try {
-    // Get user's Spotify access token
-    const userRef = doc(db, 'users', username);
+    // Get user's Spotify access token using UID
+    const userRef = doc(db, 'users', uid);
     const userDoc = await getDoc(userRef);
 
     if (!userDoc.exists()) {
@@ -143,7 +143,7 @@ export async function GET(request: NextRequest) {
     const accessToken = userData.spotifyAccessToken;
     const refreshToken = userData.spotifyRefreshToken;
 
-    console.log(`Top tracks request for user: ${username}`);
+    console.log(`Top tracks request for user: ${uid}`);
     console.log(`Has access token: ${!!accessToken}`);
     console.log(`Has refresh token: ${!!refreshToken}`);
     console.log(`Access token length: ${accessToken?.length || 0}`);
@@ -171,7 +171,7 @@ export async function GET(request: NextRequest) {
         `https://api.spotify.com/v1/me/top/tracks?limit=20&time_range=${timeRange}`,
         accessToken,
         refreshToken,
-        username
+        uid
       );
 
       if (topTracksResponse) {

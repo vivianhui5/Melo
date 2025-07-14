@@ -9,7 +9,7 @@ import { db } from '@/lib/firebase';
 import { useCovers } from '@/hooks/useCovers';
 import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
 import CoverCard from '@/components/CoverCard';
-import { getUserByUsername } from '@/utils/userUtils';
+
 import { useAuthContext } from '@/components/AuthProvider';
 
 interface Review {
@@ -136,14 +136,18 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
       setError('');
 
       try {
-        // Get user data using the utility function
-        const userData = await getUserByUsername(resolvedParams.username);
+        // Get user data by username
+        const usersRef = collection(db, 'users');
+        const userQuery = query(usersRef, where('username', '==', resolvedParams.username));
+        const userSnapshot = await getDocs(userQuery);
         
-        if (!userData) {
+        if (userSnapshot.empty) {
           setError('User not found');
           setIsLoading(false);
           return;
         }
+        
+        const userData = userSnapshot.docs[0].data() as User;
 
         setUser(userData);
 

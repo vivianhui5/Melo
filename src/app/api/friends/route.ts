@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { collection, addDoc, query, where, getDocs, deleteDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { getUidFromUsername } from '@/utils/userUtils';
+
 
 // Get friends list or search for users
 export async function GET(request: Request) {

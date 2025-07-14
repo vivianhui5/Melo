@@ -79,7 +79,7 @@ interface Track {
 interface SpotifyCacheItem {
   data: PersonalizedTrack[];
   timestamp: number;
-  username: string;
+  uid: string;
 }
 
 // Helper function to check if cache is still valid (24 hours)
@@ -90,13 +90,13 @@ const isCacheValid = (cacheItem: SpotifyCacheItem): boolean => {
 };
 
 // Helper function to get cache key for new releases
-const getNewReleasesCacheKey = (username: string): string => {
-  return `spotify_new_releases_${username}`;
+const getNewReleasesCacheKey = (uid: string): string => {
+  return `spotify_new_releases_${uid}`;
 };
 
 // Helper function to get cache key for top tracks
-const getTopTracksCacheKey = (username: string): string => {
-  return `spotify_top_tracks_${username}`;
+const getTopTracksCacheKey = (uid: string): string => {
+  return `spotify_top_tracks_${uid}`;
 };
 
 // Helper function to get cached data
@@ -121,12 +121,12 @@ const getCachedData = (cacheKey: string): PersonalizedTrack[] | null => {
 };
 
 // Helper function to set cached data
-const setCachedData = (cacheKey: string, data: PersonalizedTrack[], username: string): void => {
+const setCachedData = (cacheKey: string, data: PersonalizedTrack[], uid: string): void => {
   try {
     const cacheItem: SpotifyCacheItem = {
       data,
       timestamp: Date.now(),
-      username
+      uid
     };
     localStorage.setItem(cacheKey, JSON.stringify(cacheItem));
     console.log(`💾 Cached ${data.length} items for ${cacheKey}`);
@@ -346,29 +346,8 @@ export default function Home() {
   useEffect(() => {
     // Remove localStorage user initialization since we're using Firebase Auth
     
-    // Get Spotify access token
-    const getSpotifyToken = async () => {
-      const clientId = process.env.SPOTIFY_CLIENT_ID;
-      const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
-      
-      try {
-        const response = await fetch('https://accounts.spotify.com/api/token', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': 'Basic ' + btoa(clientId + ':' + clientSecret)
-          },
-          body: 'grant_type=client_credentials'
-        });
-        
-        await response.json();
-        // Token not needed for this component anymore
-      } catch (error) {
-        console.error('Error getting Spotify token:', error);
-      }
-    };
-
-    getSpotifyToken();
+    // Remove client-side Spotify token fetching - this should be handled server-side
+    // Client-side code cannot access SPOTIFY_CLIENT_SECRET for security reasons
   }, []);
 
   // Remove the refreshUserData function since we're using Firebase Auth
@@ -406,8 +385,8 @@ export default function Home() {
       }
       
       // Check cache first for both new releases and top tracks
-      const newReleasesCacheKey = getNewReleasesCacheKey(user.username);
-      const topTracksCacheKey = getTopTracksCacheKey(user.username);
+      const newReleasesCacheKey = getNewReleasesCacheKey(user.uid);
+      const topTracksCacheKey = getTopTracksCacheKey(user.uid);
       
       const cachedNewReleases = getCachedData(newReleasesCacheKey);
       const cachedTopTracks = getCachedData(topTracksCacheKey);
@@ -427,7 +406,7 @@ export default function Home() {
         // Fetch new music recommendations if not cached
         if (!cachedNewReleases) {
           console.log('📱 Fetching new releases from API...');
-          const newMusicResponse = await fetch(`/api/spotify/new-releases?username=${user.username}`);
+          const newMusicResponse = await fetch(`/api/spotify/new-releases?uid=${user.uid}`);
           console.log('📱 New releases response status:', newMusicResponse.status);
           
           if (newMusicResponse.ok) {
@@ -436,7 +415,7 @@ export default function Home() {
             const tracks = newMusicData.tracks || [];
             setNewMusicTracks(tracks);
             // Cache the data for 24 hours
-            setCachedData(newReleasesCacheKey, tracks, user.username);
+            setCachedData(newReleasesCacheKey, tracks, user.uid);
           } else {
             const errorData = await newMusicResponse.json();
             console.log('📱 New releases error (not critical):', errorData);
@@ -450,7 +429,7 @@ export default function Home() {
         // Fetch top tracks if not cached
         if (!cachedTopTracks) {
           console.log('📱 Fetching top tracks from API...');
-          const topTracksResponse = await fetch(`/api/spotify/top-tracks?username=${user.username}`);
+          const topTracksResponse = await fetch(`/api/spotify/top-tracks?uid=${user.uid}`);
           console.log('📱 Top tracks response status:', topTracksResponse.status);
           
           if (topTracksResponse.ok) {
@@ -459,7 +438,7 @@ export default function Home() {
             const tracks = topTracksData.tracks || [];
             setOnRepeatTracks(tracks);
             // Cache the data for 24 hours
-            setCachedData(topTracksCacheKey, tracks, user.username);
+            setCachedData(topTracksCacheKey, tracks, user.uid);
           } else {
             const errorData = await topTracksResponse.json();
             console.log('📱 Top tracks error (not critical):', errorData);
@@ -657,7 +636,7 @@ export default function Home() {
                   <h2 className="text-lg font-light mb-2 text-green-400">Connect Spotify for Personalized Music</h2>
                   <p className="text-zinc-500 mb-4 text-sm">Get recommendations tailored just for you</p>
                   <a
-                    href={`/api/spotify/auth?username=${user.username}&uid=${user.uid}`}
+                    href={`/api/spotify/auth?uid=${user.uid}`}
                     className="inline-block px-6 py-3 bg-green-500 hover:bg-green-600 rounded-lg text-white font-medium transition-colors"
                   >
                     Connect Spotify

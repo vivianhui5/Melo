@@ -46,12 +46,6 @@ service cloud.firestore {
       allow delete: if request.auth != null && request.auth.uid == userId;
     }
 
-    // Username reservations - prevent username conflicts
-    match /usernames/{username} {
-      allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == request.resource.data.uid;
-      allow create: if request.auth != null && request.auth.uid == request.resource.data.uid;
-      allow delete: if request.auth != null && request.auth.uid == resource.data.uid;
-    }
+
   }
 } 

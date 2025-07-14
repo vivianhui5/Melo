@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { doc, updateDoc, setDoc, getDoc } from 'firebase/firestore';
+import { doc, updateDoc, getDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
 const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
@@ -18,8 +18,15 @@ export async function GET(request: NextRequest) {
 
   // Handle both localhost and 127.0.0.1 by normalizing to localhost
   const requestUrl = new URL(request.url);
-  const REDIRECT_URI = process.env.SPOTIFY_REDIRECT_URI!;
-  const BASE_URL = process.env.SPOTIFY_REDIRECT_URI!.replace('/api/spotify/callback', '');
+  const port = requestUrl.port || '3000'; // 💥 You forgot this line
+  const REDIRECT_URI = process.env.NODE_ENV === 'production'
+  ? process.env.SPOTIFY_REDIRECT_URI!
+  : `http://localhost:${port}/api/spotify/callback`;
+
+  // const REDIRECT_URI = process.env.SPOTIFY_REDIRECT_URI!;
+  const BASE_URL = process.env.NODE_ENV === 'production'
+  ? process.env.SPOTIFY_REDIRECT_URI!.replace('/api/spotify/callback', '')
+  : `http://localhost:${port}`;
 
   console.log('🎵 Callback request from:', requestUrl.host);
   console.log('🎵 Callback parameters:', { code: !!code, state: !!state, error });
@@ -38,8 +45,8 @@ export async function GET(request: NextRequest) {
 
   try {
     // Decode state to get user identifier
-    const { username, uid } = JSON.parse(atob(state));
-    console.log('🎵 Processing callback for user:', { username, uid });
+    const { uid } = JSON.parse(atob(state));
+    console.log('🎵 Processing callback for user:', { uid });
 
     // Exchange authorization code for access token
     console.log('🎵 Exchanging code for token...');
@@ -86,8 +93,8 @@ export async function GET(request: NextRequest) {
       has_image: !!profileData.images?.[0]?.url
     });
 
-    // Use UID if provided, otherwise fall back to username for legacy support
-    const userRef = doc(db, 'users', uid || username);
+    // Use UID to reference user document
+    const userRef = doc(db, 'users', uid);
     const userDoc = await getDoc(userRef);
     
     const spotifyData = {
@@ -106,14 +113,9 @@ export async function GET(request: NextRequest) {
       await updateDoc(userRef, spotifyData);
       console.log('🎵 User document updated successfully');
     } else {
-      // Create new document with basic user info + Spotify data
-      await setDoc(userRef, {
-        username: username,
-        uid: uid,
-        createdAt: new Date().toISOString(),
-        ...spotifyData
-      });
-      console.log('🎵 New user document created successfully');
+      // User document should exist (created during auth), but if not, we can't create without username
+      console.error('🎵 User document not found for UID:', uid);
+      throw new Error('User document not found');
     }
 
     console.log('🎵 Redirecting to profile with success...');
