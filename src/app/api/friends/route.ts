@@ -88,11 +88,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    // Get recipient's UID
-    const recipientUid = await getUidFromUsername(recipientUsername);
-    if (!recipientUid) {
+    // Get recipient's UID by querying users collection
+    const usersRef = collection(db, 'users');
+    const recipientQuery = query(usersRef, where('username', '==', recipientUsername));
+    const recipientSnapshot = await getDocs(recipientQuery);
+    
+    if (recipientSnapshot.empty) {
       return NextResponse.json({ error: 'Recipient not found' }, { status: 404 });
     }
+    
+    const recipientUid = recipientSnapshot.docs[0].id;
 
     // Check if friendship already exists
     const friendsRef = collection(db, 'friends');
