@@ -101,7 +101,7 @@ export default function SemanticSearchResults({ query }: SemanticSearchResultsPr
         {debugMode && (
           <div className="bg-zinc-950 rounded-lg p-4 text-xs">
             <h4 className="text-zinc-400 mb-2">Debug Info:</h4>
-            <p className="text-zinc-500 mb-2">Query: "{query}"</p>
+            <p className="text-zinc-500 mb-2">Query: &quot;{query}&quot;</p>
             <p className="text-zinc-500 mb-2">Error: {error}</p>
             <p className="text-zinc-500">Try ensuring embeddings are generated first by running: POST /api/embeddings</p>
           </div>
@@ -114,7 +114,7 @@ export default function SemanticSearchResults({ query }: SemanticSearchResultsPr
     return (
       <div className="space-y-4">
         <div className="flex justify-between items-center">
-          <p className="text-zinc-500">No semantic matches found for "{query}"</p>
+          <p className="text-zinc-500">No semantic matches found for &quot;{query}&quot;</p>
           <button
             onClick={() => setDebugMode(!debugMode)}
             className="text-xs text-zinc-600 hover:text-zinc-400 transition-colors"
@@ -126,10 +126,10 @@ export default function SemanticSearchResults({ query }: SemanticSearchResultsPr
         {debugMode && (
           <div className="bg-zinc-950 rounded-lg p-4 text-xs">
             <h4 className="text-zinc-400 mb-2">Debug Info:</h4>
-            <p className="text-zinc-500 mb-2">Query: "{query}"</p>
+            <p className="text-zinc-500 mb-2">Query: &quot;{query}&quot;</p>
             <p className="text-zinc-500 mb-2">Covers searched: {totalSearched}</p>
             <p className="text-zinc-500 mb-2">Using Google Cloud text-embedding-004 model</p>
-            <p className="text-zinc-500">Try terms like: "beach sunset", "dark moody", "bright colorful", "guitar music", "jazz vibes"</p>
+            <p className="text-zinc-500">Try terms like: &quot;beach sunset&quot;, &quot;dark moody&quot;, &quot;bright colorful&quot;, &quot;guitar music&quot;, &quot;jazz vibes&quot;</p>
           </div>
         )}
       </div>
@@ -243,7 +243,7 @@ export default function SemanticSearchResults({ query }: SemanticSearchResultsPr
       {debugMode && (
         <div className="bg-zinc-950 rounded-lg p-4 text-xs">
           <h4 className="text-zinc-400 mb-2">Semantic Search Debug:</h4>
-          <p className="text-zinc-500 mb-2">Query: "{query}"</p>
+          <p className="text-zinc-500 mb-2">Query: &quot;{query}&quot;</p>
           <p className="text-zinc-500 mb-2">Model: Google Cloud text-embedding-004</p>
           <p className="text-zinc-500 mb-2">Search method: Cosine similarity on 768-dimensional embeddings</p>
           <p className="text-zinc-500 mb-2">Results: {searchResults.length} covers above similarity threshold</p>

@@ -2,8 +2,16 @@
 
 import { useState } from 'react';
 
+interface TokenTestResult {
+  scope: string;
+  status?: number;
+  success: boolean;
+  error?: string | null;
+  data?: unknown;
+}
+
 export default function SpotifyTokenTester() {
-  const [results, setResults] = useState<any>(null);
+  const [results, setResults] = useState<Record<string, TokenTestResult> | null>(null);
   const [loading, setLoading] = useState(false);
 
   const testToken = async () => {
@@ -19,7 +27,7 @@ export default function SpotifyTokenTester() {
         play: { url: 'https://api.spotify.com/v1/me/player/play', scope: 'user-modify-playback-state + streaming' }
       };
 
-      const results: any = {};
+      const results: Record<string, TokenTestResult> = {};
 
       for (const [key, test] of Object.entries(tests)) {
         try {
@@ -41,7 +49,7 @@ export default function SpotifyTokenTester() {
             const data = await response.json();
             results[key].data = data;
           }
-        } catch (error) {
+        } catch {
           results[key] = {
             scope: test.scope,
             success: false,
@@ -73,7 +81,7 @@ export default function SpotifyTokenTester() {
       {results && (
         <div className="mt-6 space-y-4">
           <h4 className="font-semibold">Test Results:</h4>
-          {Object.entries(results).map(([endpoint, result]: [string, any]) => (
+          {Object.entries(results).map(([endpoint, result]: [string, TokenTestResult]) => (
             <div key={endpoint} className="border p-3 rounded">
               <div className="flex items-center justify-between">
                 <span className="font-medium">{endpoint.toUpperCase()}</span>

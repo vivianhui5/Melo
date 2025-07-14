@@ -9,6 +9,15 @@ interface ImageAnalysisResult {
   contrast: number;
 }
 
+interface CoverWithImageAnalysis {
+  imageAnalysis?: ImageAnalysisResult;
+  [key: string]: unknown;
+}
+
+interface CoverWithSimilarityScore extends CoverWithImageAnalysis {
+  similarityScore: number;
+}
+
 class ImageAnalysisService {
   async analyzeImage(imageUrl: string): Promise<ImageAnalysisResult> {
     try {
@@ -261,7 +270,7 @@ class ImageAnalysisService {
   }
 
   // Text-to-image similarity search
-  async searchSimilarImages(query: string, covers: any[]): Promise<any[]> {
+  async searchSimilarImages(query: string, covers: CoverWithImageAnalysis[]): Promise<CoverWithSimilarityScore[]> {
     const queryFeatures = this.extractQueryFeatures(query.toLowerCase());
     
     const scoredCovers = covers.map(cover => {

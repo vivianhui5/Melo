@@ -1,17 +1,34 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Cover } from '@/types';
+import type { Cover as CoverType } from '@/types';
 import { imageAnalysisService } from '@/lib/imageAnalysis';
 import CoverCard from './CoverCard';
 
 interface ImageSearchResultsProps {
   query: string;
-  covers: Cover[];
+  covers: CoverType[];
+}
+
+interface CoverWithImageAnalysis extends CoverType {
+  imageAnalysis?: {
+    features: string[];
+    objects: string[];
+    scenes: string[];
+    colors: string[];
+    brightness: number;
+    contrast: number;
+    analyzedAt: string;
+  };
+  [key: string]: unknown;
+}
+
+interface CoverWithSimilarityScore extends CoverWithImageAnalysis {
+  similarityScore: number;
 }
 
 export default function ImageSearchResults({ query, covers }: ImageSearchResultsProps) {
-  const [searchResults, setSearchResults] = useState<Cover[]>([]);
+  const [searchResults, setSearchResults] = useState<CoverWithSimilarityScore[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [debugMode, setDebugMode] = useState(false);
 
@@ -25,13 +42,21 @@ export default function ImageSearchResults({ query, covers }: ImageSearchResults
       setIsLoading(true);
       try {
         console.log('🔍 Searching for:', query);
-        const results = await imageAnalysisService.searchSimilarImages(query, covers);
+        const results = await imageAnalysisService.searchSimilarImages(query, covers as CoverWithImageAnalysis[]);
+        // Map results to ensure all required Cover fields are present
+        const mappedResults = results.slice(0, 12).map(result => {
+          const original = covers.find(c => c.id === result.id);
+          return {
+            ...original,
+            ...result,
+          } as CoverWithSimilarityScore;
+        });
+        setSearchResults(mappedResults);
         console.log('🔍 Search results:', results.map(r => ({ 
           id: r.id, 
           score: r.similarityScore,
           imageAnalysis: r.imageAnalysis 
         })));
-        setSearchResults(results.slice(0, 12)); // Limit to top 12 results
       } catch (error) {
         console.error('Error performing image search:', error);
         setSearchResults([]);
@@ -66,7 +91,7 @@ export default function ImageSearchResults({ query, covers }: ImageSearchResults
     return (
       <div className="space-y-4">
         <div className="flex justify-between items-center">
-          <p className="text-zinc-500">No visual matches found for "{query}"</p>
+          <p className="text-zinc-500">No visual matches found for &quot;{query}&quot;</p>
           <button
             onClick={() => setDebugMode(!debugMode)}
             className="text-xs text-zinc-600 hover:text-zinc-400 transition-colors"
@@ -80,7 +105,7 @@ export default function ImageSearchResults({ query, covers }: ImageSearchResults
             <h4 className="text-zinc-400 mb-2">Debug Info:</h4>
             <p className="text-zinc-500 mb-2">Total covers: {covers.length}</p>
             <p className="text-zinc-500 mb-2">Covers with analysis: {covers.filter(c => c.imageAnalysis).length}</p>
-            <p className="text-zinc-500">Try terms like: "beach", "dark", "colorful", "bright", "blue", "green"</p>
+            <p className="text-zinc-500">Try terms like: &quot;beach&quot;, &quot;dark&quot;, &quot;colorful&quot;, &quot;bright&quot;, &quot;blue&quot;, &quot;green&quot;</p>
           </div>
         )}
       </div>
@@ -154,7 +179,7 @@ export default function ImageSearchResults({ query, covers }: ImageSearchResults
       {debugMode && (
         <div className="bg-zinc-950 rounded-lg p-4 text-xs">
           <h4 className="text-zinc-400 mb-2">Search Debug:</h4>
-          <p className="text-zinc-500 mb-2">Query: "{query}"</p>
+          <p className="text-zinc-500 mb-2">Query: &quot;{query}&quot;</p>
           <p className="text-zinc-500 mb-2">Extracted features: {JSON.stringify(extractQueryFeatures(query.toLowerCase()))}</p>
           <p className="text-zinc-500">Scoring: Colors +2, Scenes +3, Features +5, Objects +3, Partial matches +1</p>
         </div>

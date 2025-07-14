@@ -99,7 +99,7 @@ export default function SpotifyTokenDebug({ accessToken }: { accessToken: string
                 🔧 Your token is missing the streaming scope needed for audio playback
               </p>
               <p className="text-yellow-300 text-xs mt-1">
-                Click "Reconnect" below to get a token with all required permissions
+                Click &quot;Reconnect&quot; below to get a token with all required permissions
               </p>
             </div>
           )}

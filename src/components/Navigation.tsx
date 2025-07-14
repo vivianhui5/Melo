@@ -2,7 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { HomeIcon, MagnifyingGlassIcon, PlusCircleIcon, BellIcon, UserCircleIcon, StarIcon } from '@heroicons/react/24/outline';
+import { MagnifyingGlassIcon, UserCircleIcon, StarIcon } from '@heroicons/react/24/outline';
 
 const Navigation = () => {
   const pathname = usePathname();
