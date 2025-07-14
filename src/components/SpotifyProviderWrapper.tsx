@@ -30,15 +30,15 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
     }
 
     // Don't refresh if we just refreshed recently (unless forced)
-    if (!force && authUser?.tokenRefreshedAt) {
-      const lastRefresh = new Date(authUser.tokenRefreshedAt).getTime();
+    if (!force && (authUser as User)?.tokenRefreshedAt) {
+      const lastRefresh = new Date((authUser as User).tokenRefreshedAt!).getTime();
       const now = Date.now();
       const timeSinceRefresh = now - lastRefresh;
       const minRefreshInterval = 5 * 60 * 1000; // 5 minutes
 
       if (timeSinceRefresh < minRefreshInterval) {
         console.log('🕐 Token refreshed recently, skipping...');
-        return authUser.spotifyAccessToken;
+        return (authUser as User).spotifyAccessToken;
       }
     }
 
