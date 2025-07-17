@@ -39,13 +39,22 @@ service cloud.firestore {
     }
 
     // Users collection - users can read all profiles but only update their own
+    // Also allow server-side operations for Spotify token management
     match /users/{userId} {
       allow read: if true; // Public profiles
       allow write: if request.auth != null && request.auth.uid == userId;
       allow create: if request.auth != null && request.auth.uid == userId;
       allow delete: if request.auth != null && request.auth.uid == userId;
+      
+      // Allow server-side updates for Spotify token management
+      // This allows the API endpoints to update user documents with new tokens
+      allow update: if 
+        // Client-side: user can update their own document
+        (request.auth != null && request.auth.uid == userId) ||
+        // Server-side: allow updates for Spotify token fields only
+        (request.auth == null && 
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['spotifyAccessToken', 'spotifyRefreshToken', 'tokenRefreshedAt']));
     }
-
-
   }
 } 
