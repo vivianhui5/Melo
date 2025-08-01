@@ -10,7 +10,7 @@ import { useDebounce } from 'use-debounce';
 import NotificationBell from '@/components/NotificationBell';
 import SignOutButton from '@/components/SignOutButton';
 import CoverCard from '@/components/CoverCard';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { collection, query, where, getDocs, addDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useCovers } from '@/hooks/useCovers';
 import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
@@ -356,6 +356,8 @@ function Profile() {
   const [spotifyStatus, setSpotifyStatus] = useState<'idle' | 'connecting' | 'disconnecting'>('idle');
   const [spotifyMessage, setSpotifyMessage] = useState<string | null>(null);
   const [isRefreshingUser, setIsRefreshingUser] = useState(false);
+  const [sendingRequestTo, setSendingRequestTo] = useState<string | null>(null);
+  const [friendRequestMessage, setFriendRequestMessage] = useState<string | null>(null);
 
   // Use the cached covers hook
   const {
@@ -489,7 +491,11 @@ function Profile() {
     
     setIsRefreshingUser(true);
     try {
-      const response = await fetch(`/api/users/${userId}?includeTokens=true`);
+      const response = await fetch(`/api/users/${userId}?includeTokens=true`, {
+        headers: {
+          'Authorization': `Bearer ${userId}`
+        }
+      });
       if (response.ok) {
         const userData = await response.json();
         console.log('Fetched user data with tokens:', {
@@ -646,27 +652,88 @@ function Profile() {
   const sendFriendRequest = async (recipientUsername: string) => {
     if (!authUser) return;
 
+    // Prevent multiple requests to the same user
+    if (sendingRequestTo === recipientUsername) return;
+
+    setSendingRequestTo(recipientUsername);
+    setFriendRequestMessage(null);
+
     try {
-      const response = await fetch('/api/friends', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          senderUid: authUser.uid,
-          senderUsername: authUser.username,
-          recipientUsername
-        })
+      console.log('Sending friend request to:', recipientUsername);
+      
+      // First, get recipient's UID by querying users collection
+      const usersRef = collection(db, 'users');
+      const recipientQuery = query(usersRef, where('username', '==', recipientUsername));
+      const recipientSnapshot = await getDocs(recipientQuery);
+      
+      if (recipientSnapshot.empty) {
+        setFriendRequestMessage(`User ${recipientUsername} not found`);
+        return;
+      }
+      
+      const recipientUid = recipientSnapshot.docs[0].id;
+
+      // Check if friendship already exists
+      const friendsRef = collection(db, 'friends');
+      const existingQuery = query(
+        friendsRef,
+        where('participantIds', 'array-contains', authUser.uid)
+      );
+      
+      const existingSnapshot = await getDocs(existingQuery);
+      const existingFriendship = existingSnapshot.docs.find(doc => {
+        const data = doc.data();
+        return data.participantIds.includes(recipientUid);
       });
 
-      if (response.ok) {
-        // Close modal and show success message
+      if (existingFriendship) {
+        setFriendRequestMessage(`You're already friends with ${recipientUsername} or have a pending request`);
+        return;
+      }
+
+      // Create friend request
+      const friendshipData = {
+        participantIds: [authUser.uid, recipientUid],
+        participants: [authUser.username, recipientUsername],
+        status: 'pending',
+        requestedBy: authUser.uid,
+        createdAt: new Date()
+      };
+
+      const docRef = await addDoc(friendsRef, friendshipData);
+
+      // Create notification for recipient
+      await addDoc(collection(db, 'notifications'), {
+        type: 'friend_request',
+        recipientId: recipientUid,
+        recipient: recipientUsername,
+        senderId: authUser.uid,
+        sender: authUser.username,
+        friendshipId: docRef.id,
+        message: `${authUser.username} sent you a friend request`,
+        status: 'unread',
+        createdAt: new Date()
+      });
+
+      // Show success message
+      setFriendRequestMessage(`Friend request sent to ${recipientUsername}!`);
+      // Close modal after a delay
+      setTimeout(() => {
         setIsSearchOpen(false);
         setSearchQuery('');
         setSearchResults([]);
-      }
+        setFriendRequestMessage(null);
+      }, 2000);
+
     } catch (error) {
       console.error('Error sending friend request:', error);
+      if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
+        setFriendRequestMessage('Authentication error - please try refreshing the page');
+      } else {
+        setFriendRequestMessage('Network error - please try again');
+      }
+    } finally {
+      setSendingRequestTo(null);
     }
   };
 
@@ -1683,21 +1750,85 @@ function Profile() {
                         </div>
 
                         {!user?.spotifyAccessToken ? (
-                          <div className="text-center py-8 space-y-4">
-                            <MusicalNoteIcon className="w-12 h-12 text-zinc-600 mx-auto" />
-                            <div>
-                              <p className="text-sm text-zinc-400 mb-4">
-                                Connect Spotify to select audio clips
-                              </p>
-                              <button
-                                onClick={() => {
-                                  setIsCreateCoverOpen(false);
-                                  setIsSpotifyModalOpen(true);
-                                }}
-                                className="px-4 py-2 bg-green-500/20 hover:bg-green-500/30 border border-green-500/30 rounded-lg text-green-400 text-sm transition-colors"
-                              >
-                                Connect Spotify
-                              </button>
+                          <div className="space-y-4">
+                            {/* Show message about Spotify for playback */}
+                            <div className="text-center py-4 space-y-3">
+                              <MusicalNoteIcon className="w-8 h-8 text-zinc-600 mx-auto" />
+                              <div>
+                                <p className="text-sm text-zinc-400 mb-2">
+                                  Connect Spotify to hear playback
+                                </p>
+                                <button
+                                  onClick={() => {
+                                    setIsCreateCoverOpen(false);
+                                    setIsSpotifyModalOpen(true);
+                                  }}
+                                  className="px-3 py-1 bg-green-500/20 hover:bg-green-500/30 border border-green-500/30 rounded-lg text-green-400 text-xs transition-colors"
+                                >
+                                  Connect Spotify
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Still show timeline interface for clip selection */}
+                            <div className="space-y-4">
+                              {/* Disabled play button */}
+                              <div className="flex justify-center">
+                                <div className="relative">
+                                  <button
+                                    disabled={true}
+                                    className="p-4 rounded-full transition-all duration-200 backdrop-blur-sm bg-zinc-600 text-zinc-400 cursor-not-allowed"
+                                    title="Connect Spotify to hear playback"
+                                  >
+                                    <PlayIcon className="w-8 h-8" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Time display */}
+                              <div className="text-center">
+                                <div className="text-lg font-mono text-green-400 mb-1">
+                                  {formatTime(audioClip.startTime)} - {formatTime(audioClip.endTime)}
+                                </div>
+                                <div className="text-xs text-zinc-500">15 second clip</div>
+                              </div>
+
+                              {/* Timeline slider - still functional */}
+                              <div className="space-y-2">
+                                <input
+                                  type="range"
+                                  min="0"
+                                  max={Math.max(0, getTotalDuration() - 15)}
+                                  step="0.1"
+                                  value={audioClip.startTime}
+                                  onChange={(e) => {
+                                    const startTime = parseFloat(e.target.value);
+                                    const endTime = Math.min(getTotalDuration(), startTime + 15);
+                                    setAudioClip({ startTime, endTime, duration: 15, trackUri: selectedTrack?.uri || '' });
+                                  }}
+                                  className="w-full"
+                                  aria-label="Select audio clip start time"
+                                />
+                                <div className="flex justify-between text-xs text-zinc-500">
+                                  <span>0:00</span>
+                                  <span>{formatTime(getTotalDuration())}</span>
+                                </div>
+                              </div>
+
+                              <div className="flex space-x-3">
+                                <button
+                                  onClick={() => setCreateStep('search')}
+                                  className="flex-1 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-white text-sm transition-colors"
+                                >
+                                  back
+                                </button>
+                                <button
+                                  onClick={() => setCreateStep('image')}
+                                  className="flex-1 px-4 py-2 bg-white text-black rounded-lg text-sm font-medium hover:bg-zinc-200 transition-colors"
+                                >
+                                  next
+                                </button>
+                              </div>
                             </div>
                           </div>
                         ) : (
@@ -2258,6 +2389,15 @@ function Profile() {
                     </div>
 
                     <div className="space-y-2">
+                      {friendRequestMessage && (
+                        <div className={`text-center py-2 px-3 rounded-lg text-sm ${
+                          friendRequestMessage.includes('sent') 
+                            ? 'bg-green-900/20 text-green-400 border border-green-500/20' 
+                            : 'bg-red-900/20 text-red-400 border border-red-500/20'
+                        }`}>
+                          {friendRequestMessage}
+                        </div>
+                      )}
                       {isSearching ? (
                         <p className="text-zinc-500 text-center py-4">searching...</p>
                       ) : searchResults.length === 0 ? (
@@ -2280,9 +2420,14 @@ function Profile() {
                             </div>
                             <button
                               onClick={() => sendFriendRequest(result.username)}
-                              className="px-3 py-1 bg-white/5 hover:bg-white/10 rounded-lg text-white text-sm transition-colors"
+                              disabled={sendingRequestTo === result.username}
+                              className={`px-3 py-1 rounded-lg text-sm transition-colors ${
+                                sendingRequestTo === result.username
+                                  ? 'bg-zinc-600 text-zinc-400 cursor-not-allowed'
+                                  : 'bg-white/5 hover:bg-white/10 text-white'
+                              }`}
                             >
-                              add friend
+                              {sendingRequestTo === result.username ? 'sending...' : 'add friend'}
                             </button>
                           </div>
                         ))

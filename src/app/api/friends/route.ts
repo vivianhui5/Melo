@@ -54,7 +54,7 @@ export async function GET(request: Request) {
 
       return NextResponse.json(friends);
     } else if (search) {
-      // Search for users
+      // Search for users - ONLY return safe public data
       const usersRef = collection(db, 'users');
       const q = query(usersRef, where('username', '>=', search), where('username', '<=', search + '\uf8ff'));
       const querySnapshot = await getDocs(q);
@@ -62,7 +62,8 @@ export async function GET(request: Request) {
         id: doc.id,
         uid: doc.data().uid,
         username: doc.data().username,
-        email: doc.data().email,
+        // REMOVED: email exposure - this was a security vulnerability
+        spotifyImage: doc.data().spotifyImage,
         createdAt: doc.data().createdAt?.toDate?.().toISOString() || doc.data().createdAt
       }));
 

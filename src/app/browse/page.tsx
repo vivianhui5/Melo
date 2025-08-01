@@ -193,6 +193,23 @@ export default function BrowsePage() {
               </div>
             </div>
           </div>
+
+          {/* Connect Spotify Banner for Playback */}
+          {user && !user.spotifyId && (
+            <div className="max-w-6xl mx-auto mt-8">
+              <div className="text-center py-8 bg-gradient-to-r from-green-500/10 to-green-400/10 rounded-xl border border-green-500/20">
+                <h2 className="text-lg font-light mb-2 text-green-400">Connect Spotify for Playback</h2>
+                <p className="text-zinc-500 mb-1 text-sm">Listen to the music behind these covers</p>
+                <p className="text-zinc-600 mb-4 text-xs">Spotify Premium required for full playback</p>
+                <a
+                  href={`/api/spotify/auth?uid=${user.uid}`}
+                  className="inline-block px-6 py-3 bg-green-500 hover:bg-green-600 rounded-lg text-white font-medium transition-colors"
+                >
+                  Connect Spotify
+                </a>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Covers Masonry Grid */}

@@ -46,10 +46,12 @@ export async function GET(request: NextRequest) {
   try {
     // Decode state to get user identifier
     const { uid } = JSON.parse(atob(state));
-    console.log('🎵 Processing callback for user:', { uid });
+    // SECURITY: Don't log user identifiers in production
+    // console.log('🎵 Processing callback for user:', { uid });
 
     // Exchange authorization code for access token
-    console.log('🎵 Exchanging code for token...');
+    // SECURITY: Don't log token exchange details
+    // console.log('🎵 Exchanging code for token...');
     const tokenResponse = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
       headers: {
@@ -64,16 +66,18 @@ export async function GET(request: NextRequest) {
     });
 
     if (!tokenResponse.ok) {
-      const errorData = await tokenResponse.text();
-      console.error('🎵 Token exchange failed:', errorData);
+      // SECURITY: Don't log detailed error responses that might contain sensitive info
+      console.error('🎵 Token exchange failed - status:', tokenResponse.status);
       throw new Error('Failed to exchange code for token');
     }
 
     const tokenData = await tokenResponse.json();
-    console.log('🎵 Token exchange successful, expires in:', tokenData.expires_in);
+    // SECURITY: Don't log token expiration details
+    // console.log('🎵 Token exchange successful, expires in:', tokenData.expires_in);
 
     // Get user profile from Spotify
-    console.log('🎵 Fetching Spotify profile...');
+    // SECURITY: Don't log API calls
+    // console.log('🎵 Fetching Spotify profile...');
     const profileResponse = await fetch('https://api.spotify.com/v1/me', {
       headers: {
         'Authorization': `Bearer ${tokenData.access_token}`
@@ -81,17 +85,20 @@ export async function GET(request: NextRequest) {
     });
 
     if (!profileResponse.ok) {
-      const errorData = await profileResponse.text();
-      console.error('🎵 Profile fetch failed:', errorData);
+      // SECURITY: Don't log detailed error responses
+      console.error('🎵 Profile fetch failed - status:', profileResponse.status);
       throw new Error('Failed to fetch Spotify profile');
     }
 
     const profileData = await profileResponse.json();
-    console.log('🎵 Spotify profile fetched:', { 
-      id: profileData.id, 
-      display_name: profileData.display_name,
-      has_image: !!profileData.images?.[0]?.url
-    });
+    // SECURITY: Sanitized logging - only log non-sensitive info
+    if (process.env.NODE_ENV === 'development') {
+      console.log('🎵 Spotify profile fetched:', { 
+        id: profileData.id, 
+        display_name: profileData.display_name,
+        has_image: !!profileData.images?.[0]?.url
+      });
+    }
 
     // Use UID to reference user document
     const userRef = doc(db, 'users', uid);

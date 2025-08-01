@@ -206,7 +206,11 @@ export function useAuth() {
 
     try {
       // Use the API route to get computed user data including isSpotifyConnected
-      const response = await fetch(`/api/users/${authState.firebaseUser.uid}?includeTokens=true`);
+      const response = await fetch(`/api/users/${authState.firebaseUser.uid}?includeTokens=true`, {
+        headers: {
+          'Authorization': `Bearer ${authState.firebaseUser.uid}`
+        }
+      });
       if (response.ok) {
         const userData = await response.json();
         setAuthState(prev => ({

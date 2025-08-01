@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import { BellIcon } from '@heroicons/react/24/outline';
 import { Dialog, Transition } from '@headlessui/react';
 import { Fragment } from 'react';
+import { collection, query, where, getDocs } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
 import { useAuthContext } from './AuthProvider';
 
 interface Notification {
@@ -40,33 +42,31 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
 
       try {
         console.log('🔔 Fetching notifications for user:', user.uid);
-        const url = `/api/notifications?uid=${user.uid}`;
-        console.log('🔔 Request URL:', url);
         
-        const response = await fetch(url, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-        });
-        
-        console.log('🔔 Response status:', response.status);
-        console.log('🔔 Response ok:', response.ok);
-        
-        if (response.ok) {
-          const data = await response.json();
-          console.log('🔔 Notifications data:', data);
-          setNotifications(data);
-          setFetchError(null);
-        } else {
-          const errorText = await response.text();
-          console.error('🔔 Response error:', response.status, errorText);
-          setFetchError(`HTTP ${response.status}: ${errorText}`);
-        }
+        // Use Firebase client SDK directly with authentication context
+        const notificationsRef = collection(db, 'notifications');
+        const q = query(
+          notificationsRef,
+          where('recipientId', '==', user.uid),
+          where('status', '==', 'unread')
+        );
+
+        const querySnapshot = await getDocs(q);
+        const notificationsList = querySnapshot.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data(),
+          createdAt: doc.data().createdAt?.toDate?.().toISOString() || new Date().toISOString()
+        })) as Notification[];
+
+        console.log('🔔 Notifications fetched successfully:', notificationsList);
+        setNotifications(notificationsList);
+        setFetchError(null);
       } catch (error) {
         console.error('🔔 Fetch error:', error);
         // Provide more specific error messages
-        if (error instanceof TypeError && error.message.includes('Failed to fetch')) {
+        if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
+          setFetchError('Authentication error - please try refreshing the page');
+        } else if (error instanceof TypeError && error.message.includes('Failed to fetch')) {
           setFetchError('Network connection error - please check your internet connection');
         } else {
           setFetchError(error instanceof Error ? error.message : 'Unknown error');
