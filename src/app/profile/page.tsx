@@ -500,8 +500,8 @@ function Profile() {
         const userData = await response.json();
         console.log('Fetched user data with tokens:', {
           username: userData.username,
-          hasSpotifyToken: !!userData.spotifyAccessToken,
-          spotifyId: userData.spotifyId
+          hasSpotifyToken: !!userData.spotifyAccessToken
+          // SECURITY: Removed spotifyId logging to prevent sensitive data exposure
         });
         setUser(userData);
         // Only refresh auth context if we got new Spotify data

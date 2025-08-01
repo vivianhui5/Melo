@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useAuthContext } from '@/components/AuthProvider';
 import { Cover } from '@/types';
 import CoverCard from './CoverCard';
 
@@ -27,44 +28,56 @@ export default function SemanticSearchResults({ query }: SemanticSearchResultsPr
   const [debugMode, setDebugMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [totalSearched, setTotalSearched] = useState(0);
+  const { user } = useAuthContext();
+
+  const performSearch = useCallback(async (searchQuery: string) => {
+    if (!searchQuery.trim()) {
+      setSearchResults([]);
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      console.log('🔍 Performing semantic search for:', searchQuery);
+      
+      // SECURITY: Include authentication header for embeddings API
+      const headers: Record<string, string> = {};
+      if (user?.uid) {
+        headers['Authorization'] = `Bearer ${user.uid}`;
+      }
+
+      const response = await fetch(`/api/embeddings?query=${encodeURIComponent(searchQuery)}&limit=12`, {
+        headers
+      });
+      
+      const data = await response.json();
+      
+      if (!response.ok) {
+        if (response.status === 401) {
+          throw new Error('Authentication required. Please log in to search.');
+        }
+        throw new Error(data.error || 'Search failed');
+      }
+      
+      console.log('🔍 Semantic search results:', data);
+      
+      setSearchResults(data.results || []);
+      setTotalSearched(data.totalSearched || 0);
+      
+    } catch (error) {
+      console.error('Error performing semantic search:', error);
+      setError(error instanceof Error ? error.message : 'Search failed');
+      setSearchResults([]);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user?.uid]);
 
   useEffect(() => {
-    const performSemanticSearch = async () => {
-      if (!query.trim()) {
-        setSearchResults([]);
-        setError(null);
-        return;
-      }
-
-      setIsLoading(true);
-      setError(null);
-      
-      try {
-        console.log('🔍 Performing semantic search for:', query);
-        
-        const response = await fetch(`/api/embeddings?query=${encodeURIComponent(query)}&limit=12`);
-        const data = await response.json();
-        
-        if (!response.ok) {
-          throw new Error(data.error || 'Search failed');
-        }
-        
-        console.log('🔍 Semantic search results:', data);
-        
-        setSearchResults(data.results || []);
-        setTotalSearched(data.totalSearched || 0);
-        
-      } catch (error) {
-        console.error('Error performing semantic search:', error);
-        setError(error instanceof Error ? error.message : 'Search failed');
-        setSearchResults([]);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    performSemanticSearch();
-  }, [query]);
+    performSearch(query);
+  }, [query, performSearch]);
 
   if (isLoading) {
     return (

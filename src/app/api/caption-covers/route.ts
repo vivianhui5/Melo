@@ -32,6 +32,15 @@ interface CoverDocument {
 
 export async function POST(request: NextRequest) {
   try {
+    // SECURITY: Require authentication for expensive Google Cloud operations
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required for caption analysis' },
+        { status: 401 }
+      );
+    }
+
     // Check for force recaptioning parameter
     const { searchParams } = new URL(request.url);
     const forceRecaption = searchParams.get('force') === 'true';
@@ -176,8 +185,17 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    // SECURITY: Require authentication to view caption analysis results
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
     // Get all covers with captions for viewing
     const coversRef = collection(db, 'covers');
     const snapshot = await getDocs(coversRef);

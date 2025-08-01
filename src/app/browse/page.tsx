@@ -110,10 +110,22 @@ export default function BrowsePage() {
 
       setIsSearching(true);
       try {
-        const response = await fetch(`/api/embeddings?query=${encodeURIComponent(debouncedSearchQuery)}&limit=50`);
+        // SECURITY: Include authentication header for embeddings API
+        const headers: Record<string, string> = {};
+        if (user?.uid) {
+          headers['Authorization'] = `Bearer ${user.uid}`;
+        }
+
+        const response = await fetch(`/api/embeddings?query=${encodeURIComponent(debouncedSearchQuery)}&limit=50`, {
+          headers
+        });
+        
         if (response.ok) {
           const results = await response.json();
           setSearchResults(results.results || []);
+        } else if (response.status === 401) {
+          console.error('Authentication required for search. Please log in.');
+          setSearchResults([]);
         }
       } catch (error) {
         console.error('Error performing search:', error);
@@ -124,7 +136,7 @@ export default function BrowsePage() {
     };
 
     performSearch();
-  }, [debouncedSearchQuery]);
+  }, [debouncedSearchQuery, user?.uid]);
 
   // Determine which covers to display and in what order - memoized to prevent re-renders
   const displayCovers = useMemo(() => {

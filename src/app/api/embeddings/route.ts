@@ -33,6 +33,15 @@ interface CoverDocument {
 // POST: Generate embeddings for all covers
 export async function POST(request: NextRequest) {
   try {
+    // SECURITY: Require authentication for expensive Google Cloud operations
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required for embedding generation' },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     const forceRegenerate = searchParams.get('force') === 'true';
     
@@ -269,4 +278,4 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     );
   }
-} 
+}
