@@ -11,6 +11,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
   }
 
+  // SECURITY: Basic UID format validation to prevent injection attacks
+  if (!/^[a-zA-Z0-9_-]{20,30}$/.test(uid)) {
+    return NextResponse.json({ error: 'Invalid user ID format' }, { status: 400 });
+  }
+
   // Handle both localhost and 127.0.0.1 by normalizing to localhost
   const requestUrl = new URL(request.url);
   const port = requestUrl.port || '3000';

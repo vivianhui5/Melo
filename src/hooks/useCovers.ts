@@ -19,9 +19,14 @@ const fetchCovers = async (username: string, uid?: string): Promise<Cover[]> => 
 };
 
 // Create a new cover
-const createCover = async (formData: FormData): Promise<Cover> => {
+const createCover = async ({ formData, uid }: { formData: FormData; uid: string }) => {
+  if (!uid) throw new Error('User not authenticated');
+  
   const response = await fetch('/api/covers', {
     method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${uid}`
+    },
     body: formData
   });
   if (!response.ok) {
@@ -34,7 +39,10 @@ const createCover = async (formData: FormData): Promise<Cover> => {
 const deleteCover = async ({ coverId, username, uid }: { coverId: string; username?: string; uid?: string }): Promise<void> => {
   const queryParam = uid ? `uid=${uid}` : `username=${username}`;
   const response = await fetch(`/api/covers?id=${coverId}&${queryParam}`, {
-    method: 'DELETE'
+    method: 'DELETE',
+    headers: {
+      'Authorization': `Bearer ${uid}`
+    }
   });
   if (!response.ok) {
     throw new Error('Failed to delete cover');
@@ -42,13 +50,21 @@ const deleteCover = async ({ coverId, username, uid }: { coverId: string; userna
 };
 
 // Update a cover
-const updateCover = async ({ coverId, description, uid }: { coverId: string; description: string; uid?: string }): Promise<Cover> => {
-  const response = await fetch(`/api/covers/${coverId}`, {
+const updateCover = async (
+  { coverId, description, uid, username }: 
+  { coverId: string; description: string; uid?: string; username?: string }
+): Promise<Cover> => {
+  const response = await fetch(`/api/covers?id=${coverId}`, {
     method: 'PUT',
     headers: {
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${uid}`
     },
-    body: JSON.stringify({ description, uid })
+    body: JSON.stringify({
+      uid,
+      username,
+      description
+    })
   });
   if (!response.ok) {
     throw new Error('Failed to update cover');
@@ -74,7 +90,7 @@ export function useCovers({ username, uid, enabled = true }: UseCoversOptions) {
 
   // Mutation for creating covers
   const createCoverMutation = useMutation({
-    mutationFn: createCover,
+    mutationFn: (formData: FormData) => createCover({ formData, uid: uid || '' }),
     onSuccess: (newCover) => {
       // Update the user's covers cache
       queryClient.setQueryData(['covers', uid || username], (oldCovers: Cover[] = []) => [

@@ -69,13 +69,17 @@ export default function WriteReviewModal({
   // Search tracks when query changes
   useEffect(() => {
     const searchTracks = async () => {
-      if (!debouncedQuery) {
+      if (!debouncedQuery || !user) {
         setSearchResults([]);
         return;
       }
       
       try {
-        const response = await fetch(`/api/spotify/search?q=${encodeURIComponent(debouncedQuery)}`);
+        const response = await fetch(`/api/spotify/search?q=${encodeURIComponent(debouncedQuery)}`, {
+          headers: {
+            'Authorization': `Bearer ${user.uid}`
+          }
+        });
         if (!response.ok) {
           throw new Error('Failed to search tracks');
         }
@@ -206,7 +210,8 @@ export default function WriteReviewModal({
       const response = await fetch(url, {
         method,
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${user.uid}`
         },
         body: JSON.stringify(requestBody)
       });

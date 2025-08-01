@@ -64,6 +64,17 @@ async function processImageAnalysisBackground(coverId: string, downloadURL: stri
 
 export async function POST(request: NextRequest) {
   try {
+    // SECURITY: Require authentication to prevent identity spoofing
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
+    const authenticatedUid = authHeader.split('Bearer ')[1];
+
     const formData = await request.formData();
     
     const file = formData.get('file') as File;
@@ -86,6 +97,14 @@ export async function POST(request: NextRequest) {
 
     if (!file || !uid || !username || !trackId) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
+    // SECURITY: Verify the user can only create covers for themselves
+    if (uid !== authenticatedUid) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Can only create covers for yourself' },
+        { status: 403 }
+      );
     }
 
     // Generate unique filename
@@ -204,6 +223,17 @@ export async function GET(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    // SECURITY: Require authentication
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
+    const authenticatedUid = authHeader.split('Bearer ')[1];
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const uid = searchParams.get('uid');
@@ -221,11 +251,9 @@ export async function DELETE(request: NextRequest) {
 
     const coverData = coverDoc.data();
     
-    // Check if user owns this cover (check both UID and username for compatibility)
-    const isOwner = uid ? coverData.userId === uid : coverData.username === username;
-    
-    if (!isOwner) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    // SECURITY: Verify authenticated user owns this cover
+    if (coverData.userId !== authenticatedUid) {
+      return NextResponse.json({ error: 'Unauthorized: Can only delete your own covers' }, { status: 403 });
     }
 
     // Delete from Storage if fileName exists
@@ -251,6 +279,17 @@ export async function DELETE(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    // SECURITY: Require authentication
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
+    const authenticatedUid = authHeader.split('Bearer ')[1];
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const body = await request.json();
@@ -268,11 +307,9 @@ export async function PUT(request: NextRequest) {
 
     const coverData = coverDoc.data();
     
-    // Check if user owns this cover (check both UID and username for compatibility)
-    const isOwner = uid ? coverData.userId === uid : coverData.username === username;
-    
-    if (!isOwner) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    // SECURITY: Verify authenticated user owns this cover
+    if (coverData.userId !== authenticatedUid) {
+      return NextResponse.json({ error: 'Unauthorized: Can only modify your own covers' }, { status: 403 });
     }
 
     // Update the cover

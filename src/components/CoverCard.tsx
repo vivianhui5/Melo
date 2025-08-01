@@ -323,7 +323,8 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
       const response = await fetch(`/api/covers?id=${cover.id}`, {
         method: 'PUT',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${cover.userId}`
         },
         body: JSON.stringify({
           username: currentUsername,
@@ -350,7 +351,10 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
     setIsDeleting(true);
     try {
       const response = await fetch(`/api/covers?id=${cover.id}&username=${currentUsername}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${cover.userId}`
+        }
       });
 
       if (!response.ok) {

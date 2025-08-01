@@ -62,6 +62,17 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    // SECURITY: Require authentication to prevent identity spoofing
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
+    const authenticatedUid = authHeader.split('Bearer ')[1];
+
     const body = await request.json();
     const { 
       uid,
@@ -77,6 +88,14 @@ export async function POST(request: Request) {
 
     if (!uid || !username || !trackId || !trackName || !artistName || !rating) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
+    // SECURITY: Verify the user can only create reviews for themselves
+    if (uid !== authenticatedUid) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Can only create reviews for yourself' },
+        { status: 403 }
+      );
     }
 
     const reviewData = {
@@ -107,6 +126,17 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    // SECURITY: Require authentication
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
+    const authenticatedUid = authHeader.split('Bearer ')[1];
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const uid = searchParams.get('uid');
@@ -124,11 +154,9 @@ export async function DELETE(request: Request) {
 
     const reviewData = reviewDoc.data();
     
-    // Check if user owns this review (check both UID and username for compatibility)
-    const isOwner = uid ? reviewData.userId === uid : reviewData.username === username;
-    
-    if (!isOwner) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    // SECURITY: Verify authenticated user owns this review
+    if (reviewData.userId !== authenticatedUid) {
+      return NextResponse.json({ error: 'Unauthorized: Can only delete your own reviews' }, { status: 403 });
     }
 
     // Delete the review
@@ -143,6 +171,17 @@ export async function DELETE(request: Request) {
 
 export async function PUT(request: Request) {
   try {
+    // SECURITY: Require authentication
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
+    const authenticatedUid = authHeader.split('Bearer ')[1];
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const body = await request.json();
@@ -183,14 +222,11 @@ export async function PUT(request: Request) {
     // Check if user owns this review (check both UID and username for compatibility)
     const isOwner = uid ? reviewData.userId === uid : reviewData.username === username;
     
-    if (!isOwner) {
-      console.log('❌ Unauthorized update attempt:', {
-        requestUid: uid,
-        requestUsername: username,
-        reviewUserId: reviewData.userId,
-        reviewUsername: reviewData.username
-      });
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    // SECURITY: Verify authenticated user owns this review
+    if (reviewData.userId !== authenticatedUid) {
+      return NextResponse.json({ 
+        error: 'Unauthorized: Can only update your own reviews' 
+      }, { status: 403 });
     }
 
     const updateData = {

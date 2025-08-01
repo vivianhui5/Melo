@@ -366,7 +366,11 @@ export default function Home() {
         setSpotifyError(null);
         
         try {
-          const response = await fetch('/api/spotify/generic-new-releases');
+          const response = await fetch('/api/spotify/generic-new-releases', {
+            headers: {
+              'Authorization': `Bearer ${user.uid}`
+            }
+          });
           if (response.ok) {
             const data = await response.json();
             setNewMusicTracks(data.tracks || []);

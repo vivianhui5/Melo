@@ -807,7 +807,10 @@ function Profile() {
     
     try {
       const response = await fetch(`/api/reviews?id=${reviewId}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${authUser.uid}`
+        }
       });
 
       if (response.ok) {
@@ -825,7 +828,8 @@ function Profile() {
       const response = await fetch(`/api/reviews?id=${reviewId}`, {
         method: 'PUT',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${authUser.uid}`
         },
         body: JSON.stringify({ 
           uid: authUser.uid,
@@ -1331,13 +1335,17 @@ function Profile() {
   // Search tracks when query changes
   useEffect(() => {
     const searchTracks = async () => {
-      if (!debouncedTrackQuery) {
+      if (!debouncedTrackQuery || !authUser) {
         setTrackSearchResults([]);
         return;
       }
       
       try {
-        const response = await fetch(`/api/spotify/search?q=${encodeURIComponent(debouncedTrackQuery)}`);
+        const response = await fetch(`/api/spotify/search?q=${encodeURIComponent(debouncedTrackQuery)}`, {
+          headers: {
+            'Authorization': `Bearer ${authUser.uid}`
+          }
+        });
         if (!response.ok) {
           throw new Error('Failed to search tracks');
         }
@@ -1351,7 +1359,7 @@ function Profile() {
     };
 
     searchTracks();
-  }, [debouncedTrackQuery]);
+  }, [debouncedTrackQuery, authUser]);
 
   // Initialize audio clip when track is selected
   useEffect(() => {
