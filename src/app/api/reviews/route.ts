@@ -219,9 +219,6 @@ export async function PUT(request: Request) {
       currentComment: reviewData.comment
     });
     
-    // Check if user owns this review (check both UID and username for compatibility)
-    const isOwner = uid ? reviewData.userId === uid : reviewData.username === username;
-    
     // SECURITY: Verify authenticated user owns this review
     if (reviewData.userId !== authenticatedUid) {
       return NextResponse.json({ 
