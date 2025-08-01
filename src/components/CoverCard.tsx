@@ -10,6 +10,7 @@ import { doc, updateDoc, getDoc, arrayUnion, arrayRemove } from 'firebase/firest
 import { db } from '@/lib/firebase';
 import { Cover } from '@/types';
 import { useGlobalSpotifyPlayer } from '@/contexts/SpotifyPlayerContext';
+import { useAuthContext } from '@/components/AuthProvider';
 
 interface CoverCardProps {
   cover: Cover;
@@ -27,6 +28,7 @@ interface CoverAuthorInfo {
 
 export default function CoverCard({ cover, currentUsername, userSpotifyToken, onDelete, onUpdate, showAuthor = false }: CoverCardProps) {
   const router = useRouter();
+  const { user: currentUser } = useAuthContext();
   const [isLiked, setIsLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(cover.likes || 0);
   const [authorInfo, setAuthorInfo] = useState<CoverAuthorInfo>({ username: cover.username });
@@ -316,7 +318,7 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
   };
 
   const handleEdit = async () => {
-    if (!isOwnCover) return;
+    if (!isOwnCover || !currentUser) return;
     
     setIsUpdating(true);
     try {
@@ -324,7 +326,7 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${cover.userId}`
+          'Authorization': `Bearer ${currentUser.uid}`
         },
         body: JSON.stringify({
           username: currentUsername,
@@ -346,14 +348,14 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
   };
 
   const handleDelete = async () => {
-    if (!isOwnCover) return;
+    if (!isOwnCover || !currentUser) return;
     
     setIsDeleting(true);
     try {
       const response = await fetch(`/api/covers?id=${cover.id}&username=${currentUsername}`, {
         method: 'DELETE',
         headers: {
-          'Authorization': `Bearer ${cover.userId}`
+          'Authorization': `Bearer ${currentUser.uid}`
         }
       });
 
