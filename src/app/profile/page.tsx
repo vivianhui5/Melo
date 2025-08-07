@@ -637,13 +637,24 @@ function Profile() {
 
     setIsSearching(true);
     try {
+      console.log('🔍 Searching for users with query:', query);
       const response = await fetch(`/api/friends?search=${query}`);
+      console.log('🔍 Search response status:', response.status);
+      
       if (response.ok) {
         const data = await response.json();
-        setSearchResults(data.filter((u: User) => u.uid !== authUser?.uid));
+        console.log('🔍 Raw search results:', data);
+        
+        const filteredResults = data.filter((u: User) => u.uid !== authUser?.uid);
+        console.log('🔍 Filtered search results:', filteredResults);
+        
+        setSearchResults(filteredResults);
+      } else {
+        const errorData = await response.json();
+        console.error('🔍 Search error response:', errorData);
       }
     } catch (error) {
-      console.error('Error searching users:', error);
+      console.error('🔍 Error searching users:', error);
     } finally {
       setIsSearching(false);
     }

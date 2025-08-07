@@ -55,19 +55,63 @@ export async function GET(request: Request) {
       return NextResponse.json(friends);
     } else if (search) {
       // Search for users - ONLY return safe public data
+      console.log('🔍 Backend: Searching for users with query:', search);
+      
       const usersRef = collection(db, 'users');
-      const q = query(usersRef, where('username', '>=', search), where('username', '<=', search + '\uf8ff'));
-      const querySnapshot = await getDocs(q);
-      const users = querySnapshot.docs.map(doc => ({
-        id: doc.id,
-        uid: doc.data().uid,
-        username: doc.data().username,
-        // REMOVED: email exposure - this was a security vulnerability
-        spotifyImage: doc.data().spotifyImage,
-        createdAt: doc.data().createdAt?.toDate?.().toISOString() || doc.data().createdAt
-      }));
+      const searchLower = search.toLowerCase();
+      
+      // Try both exact and lowercase searches to handle case sensitivity
+      const exactQuery = query(usersRef, where('username', '>=', search), where('username', '<=', search + '\uf8ff'));
+      const lowerQuery = query(usersRef, where('username', '>=', searchLower), where('username', '<=', searchLower + '\uf8ff'));
+      
+      console.log('🔍 Backend: Executing exact query for:', search);
+      const exactSnapshot = await getDocs(exactQuery);
+      console.log('🔍 Backend: Exact query returned', exactSnapshot.docs.length, 'documents');
+      
+      console.log('🔍 Backend: Executing lowercase query for:', searchLower);
+      const lowerSnapshot = await getDocs(lowerQuery);
+      console.log('🔍 Backend: Lowercase query returned', lowerSnapshot.docs.length, 'documents');
+      
+      // Combine and deduplicate results
+      const allDocs = [...exactSnapshot.docs, ...lowerSnapshot.docs];
+      const seenIds = new Set();
+      const uniqueDocs = allDocs.filter(doc => {
+        if (seenIds.has(doc.id)) return false;
+        seenIds.add(doc.id);
+        return true;
+      });
+      
+      const users = uniqueDocs.map(doc => {
+        const data = doc.data();
+        console.log('🔍 Backend: Found user:', data.username);
+        return {
+          id: doc.id,
+          uid: data.uid,
+          username: data.username,
+          // REMOVED: email exposure - this was a security vulnerability
+          spotifyImage: data.spotifyImage,
+          createdAt: data.createdAt?.toDate?.().toISOString() || data.createdAt
+        };
+      });
+      
+      // Also do client-side filtering for partial matches
+      const searchRegex = new RegExp(search, 'i'); // case-insensitive
+      const filteredUsers = users.filter(user => searchRegex.test(user.username));
 
-      return NextResponse.json(users);
+      console.log('🔍 Backend: Returning', filteredUsers.length, 'users after filtering');
+      
+      // If no results found, do a debug query to see all users
+      if (filteredUsers.length === 0) {
+        console.log('🔍 Backend: No results found, checking all users for debugging...');
+        const allUsersQuery = query(usersRef);
+        const allUsersSnapshot = await getDocs(allUsersQuery);
+        console.log('🔍 Backend: Total users in database:', allUsersSnapshot.docs.length);
+        allUsersSnapshot.docs.forEach(doc => {
+          console.log('🔍 Backend: User in DB:', doc.data().username);
+        });
+      }
+      
+      return NextResponse.json(filteredUsers);
     }
 
     return NextResponse.json({ error: 'Invalid request' }, { status: 400 });

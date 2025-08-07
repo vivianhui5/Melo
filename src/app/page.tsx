@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { PlayIcon, PauseIcon } from '@heroicons/react/24/solid';
 import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import SongModal from '@/components/SongModal';
@@ -172,32 +172,43 @@ export default function Home() {
     syncPlayerState 
   } = useGlobalSpotifyPlayer();
 
-  const fetchFriendReviews = async () => {
+  const fetchFriendReviews = useCallback(async () => {
     if (!user || activeTab !== 'friends') return;
     
     setIsLoadingFriends(true);
     try {
-      // First, get user's friends
+      console.log('👥 Fetching friend reviews for user:', user.username, 'UID:', user.uid);
+      
+      // First, get user's friends using UID (preferred method)
       const friendsRef = collection(db, 'friends');
       const friendsQuery = query(
         friendsRef,
         where('status', '==', 'accepted'),
-        where('participants', 'array-contains', user.username)
+        where('participantIds', 'array-contains', user.uid)
       );
 
       const friendsSnapshot = await getDocs(friendsQuery);
+      console.log('👥 Found', friendsSnapshot.docs.length, 'friendships');
+      
       const friendUsernames = friendsSnapshot.docs.map(doc => {
         const data = doc.data();
-        return data.participants.find((p: string) => p !== user.username);
+        // Find the other participant's username
+        const otherUsername = data.participants?.find((p: string) => p !== user.username);
+        console.log('👥 Friend found:', otherUsername);
+        return otherUsername;
       }).filter(Boolean);
 
+      console.log('👥 Total friend usernames:', friendUsernames);
+
       if (friendUsernames.length === 0) {
+        console.log('👥 No friends found, showing empty state');
         setFriendReviewsData([]);
         setIsLoadingFriends(false);
         return;
       }
 
       // Fetch reviews from friends
+      console.log('👥 Fetching reviews for friends:', friendUsernames);
       const response = await fetch('/api/reviews/friends', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -206,6 +217,7 @@ export default function Home() {
 
       if (response.ok) {
         const reviews = await response.json();
+        console.log('👥 Received', reviews.length, 'friend reviews');
         
         const getTime = (createdAt: string | { seconds: number } | undefined): number => {
           if (!createdAt) return 0;
@@ -226,13 +238,15 @@ export default function Home() {
         });
 
         setFriendReviewsData(sortedReviews);
+      } else {
+        console.error('👥 Failed to fetch friend reviews:', await response.text());
       }
     } catch (error) {
-      console.error('Error fetching friend reviews:', error);
+      console.error('👥 Error fetching friend reviews:', error);
     } finally {
       setIsLoadingFriends(false);
     }
-  };
+  }, [user, activeTab]);
 
   // Remove the old Spotify SDK initialization
   useEffect(() => {
@@ -474,7 +488,7 @@ export default function Home() {
 
   useEffect(() => {
     fetchFriendReviews();
-  }, [user, activeTab]);
+  }, [fetchFriendReviews]);
 
   const handleTrackClick = async (track: SpotifyTrack | PersonalizedTrack) => {
     // Convert to Track format for the modal
@@ -490,13 +504,18 @@ export default function Home() {
     setSelectedTrack(convertedTrack);
     
     try {
+      console.log('🎵 Fetching reviews for track:', track.id, convertedTrack.title);
       const response = await fetch('/api/reviews?trackId=' + track.id);
       if (response.ok) {
         const reviews = await response.json();
+        console.log('🎵 Found', reviews.length, 'reviews for track:', convertedTrack.title);
         setTrackReviews(reviews);
+      } else {
+        console.error('🎵 Failed to fetch reviews:', response.status, await response.text());
+        setTrackReviews([]);
       }
     } catch (error) {
-      console.error('Error fetching reviews:', error);
+      console.error('🎵 Error fetching reviews:', error);
       setTrackReviews([]);
     }
     

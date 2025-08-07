@@ -41,6 +41,13 @@ interface Friend {
   uid?: string; // Added for new logic
 }
 
+interface FriendshipStatus {
+  isFriend: boolean;
+  isPending: boolean;
+  sentByMe: boolean;
+  friendshipId?: string;
+}
+
 type ViewMode = 'covers' | 'reviews';
 
 export default function UserProfile({ params }: { params: Promise<{ username: string }> }) {
@@ -53,6 +60,13 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('covers');
+  const [friendshipStatus, setFriendshipStatus] = useState<FriendshipStatus>({
+    isFriend: false,
+    isPending: false,
+    sentByMe: false
+  });
+  const [sendingRequest, setSendingRequest] = useState(false);
+  const [friendRequestMessage, setFriendRequestMessage] = useState<string | null>(null);
 
   // Load covers using the custom hook
   const {
@@ -186,6 +200,94 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
     fetchUserData();
   }, [resolvedParams?.username]);
 
+  // Check friendship status when current user or viewed user changes
+  useEffect(() => {
+    const checkFriendshipStatus = async () => {
+      if (!currentUser || !user || currentUser.username === user.username) {
+        return; // Don't check friendship status for own profile
+      }
+
+      try {
+        const friendsRef = collection(db, 'friends');
+        const friendshipQuery = query(
+          friendsRef,
+          where('participantIds', 'array-contains', currentUser.uid)
+        );
+        
+        const friendshipSnapshot = await getDocs(friendshipQuery);
+        const existingFriendship = friendshipSnapshot.docs.find(doc => {
+          const data = doc.data();
+          return data.participantIds.includes(user.uid);
+        });
+
+        if (existingFriendship) {
+          const data = existingFriendship.data();
+          setFriendshipStatus({
+            isFriend: data.status === 'accepted',
+            isPending: data.status === 'pending',
+            sentByMe: data.requestedBy === currentUser.uid,
+            friendshipId: existingFriendship.id
+          });
+        } else {
+          setFriendshipStatus({
+            isFriend: false,
+            isPending: false,
+            sentByMe: false
+          });
+        }
+      } catch (error) {
+        console.error('Error checking friendship status:', error);
+      }
+    };
+
+    checkFriendshipStatus();
+  }, [currentUser, user]);
+
+  const sendFriendRequest = async () => {
+    if (!currentUser || !user || sendingRequest) return;
+
+    setSendingRequest(true);
+    setFriendRequestMessage(null);
+
+    try {
+      const response = await fetch('/api/friends', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          senderUid: currentUser.uid,
+          senderUsername: currentUser.username,
+          recipientUsername: user.username
+        }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setFriendRequestMessage(`Friend request sent to ${user.username}!`);
+        setFriendshipStatus({
+          isFriend: false,
+          isPending: true,
+          sentByMe: true,
+          friendshipId: data.id
+        });
+        
+        // Clear message after 3 seconds
+        setTimeout(() => {
+          setFriendRequestMessage(null);
+        }, 3000);
+      } else {
+        setFriendRequestMessage(data.error || 'Failed to send friend request');
+      }
+    } catch (error) {
+      console.error('Error sending friend request:', error);
+      setFriendRequestMessage('Network error - please try again');
+    } finally {
+      setSendingRequest(false);
+    }
+  };
+
   const renderStars = (rating: number) => {
     return [...Array(5)].map((_, index) => (
       <StarIcon
@@ -260,12 +362,45 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
               )}
             </div>
           </div>
-          <button
-            onClick={() => router.back()}
-            className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-white text-sm transition-colors"
-          >
-            back
-          </button>
+          <div className="flex items-center space-x-3">
+            {/* Friend Request Button - only show if viewing someone else's profile and logged in */}
+            {currentUser && currentUser.username !== user.username && (
+              <div className="flex flex-col items-end">
+                {friendRequestMessage && (
+                  <div className="mb-2 text-xs text-center text-zinc-400">
+                    {friendRequestMessage}
+                  </div>
+                )}
+                {friendshipStatus.isFriend ? (
+                  <span className="px-4 py-2 bg-green-500/20 text-green-400 rounded-lg text-sm">
+                    friends
+                  </span>
+                ) : friendshipStatus.isPending ? (
+                  <span className="px-4 py-2 bg-yellow-500/20 text-yellow-400 rounded-lg text-sm">
+                    {friendshipStatus.sentByMe ? 'request sent' : 'request received'}
+                  </span>
+                ) : (
+                  <button
+                    onClick={sendFriendRequest}
+                    disabled={sendingRequest}
+                    className={`px-4 py-2 rounded-lg text-sm transition-colors ${
+                      sendingRequest
+                        ? 'bg-zinc-600 text-zinc-400 cursor-not-allowed'
+                        : 'bg-blue-500/20 hover:bg-blue-500/30 text-blue-400'
+                    }`}
+                  >
+                    {sendingRequest ? 'sending...' : 'add friend'}
+                  </button>
+                )}
+              </div>
+            )}
+            <button
+              onClick={() => router.back()}
+              className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-white text-sm transition-colors"
+            >
+              back
+            </button>
+          </div>
         </div>
 
         {/* Friends Section */}
