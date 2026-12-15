@@ -30,18 +30,16 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
   useEffect(() => {
     const fetchNotifications = async () => {
       if (!user) {
-        console.log('🔔 No user available, skipping notification fetch');
         return;
       }
 
       if (!user.uid) {
-        console.error('🔔 User object missing UID:', user);
+        console.error('User object missing UID:', user);
         setFetchError('User authentication incomplete');
         return;
       }
 
       try {
-        console.log('🔔 Fetching notifications for user:', user.uid);
         
         // Use Firebase client SDK directly with authentication context
         const notificationsRef = collection(db, 'notifications');
@@ -58,11 +56,10 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
           createdAt: doc.data().createdAt?.toDate?.().toISOString() || new Date().toISOString()
         })) as Notification[];
 
-        console.log('🔔 Notifications fetched successfully:', notificationsList);
         setNotifications(notificationsList);
         setFetchError(null);
       } catch (error) {
-        console.error('🔔 Fetch error:', error);
+        console.error('Fetch error:', error);
         // Provide more specific error messages
         if (error instanceof Error && error.message.includes('Missing or insufficient permissions')) {
           setFetchError('Authentication error - please try refreshing the page');
@@ -89,11 +86,6 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
     }
 
     try {
-      console.log('Sending friend request update:', {
-        friendshipId: notification.friendshipId,
-        notificationId: notification.id,
-        status: accept ? 'accepted' : 'rejected'
-      });
 
       const response = await fetch('/api/friends/respond', {
         method: 'POST',
@@ -108,7 +100,6 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
       });
 
       const data = await response.json();
-      console.log('Response from server:', data);
 
       if (!response.ok) {
         throw new Error(data.error || 'Failed to update friend request');
@@ -116,11 +107,9 @@ export default function NotificationBell({ onFriendsUpdate }: Props) {
 
       // Only remove notification and update friends if the update was successful
       if (data.success) {
-        console.log('Successfully updated friendship. Removing notification.');
         setNotifications(prev => prev.filter(n => n.id !== notification.id));
         
         if (accept && onFriendsUpdate) {
-          console.log('Triggering friends list update');
           onFriendsUpdate();
         }
       }

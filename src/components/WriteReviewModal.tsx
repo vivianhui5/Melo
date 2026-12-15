@@ -108,7 +108,6 @@ export default function WriteReviewModal({
     if (existingReview) {
       setRating(existingReview.rating);
       setComment(existingReview.comment || '');
-      console.log('📝 Loading existing review for editing:', existingReview.trackName);
     } else {
       // Reset form when not editing
       setRating(0);
@@ -165,21 +164,8 @@ export default function WriteReviewModal({
 
   const handleSubmitReview = async () => {
     const isEditing = !!existingReview;
-    
-    console.log(`🔍 ${isEditing ? 'Editing' : 'Creating'} review:`, {
-      track: selectedTrack?.name,
-      rating,
-      hasComment: !!comment,
-      isSubmitting,
-      existingReviewId: existingReview?.id
-    });
 
     if (!user || !selectedTrack || rating === 0) {
-      console.log('❌ Submit blocked:', {
-        noUser: !user,
-        noTrack: !selectedTrack,
-        noRating: rating === 0
-      });
       return;
     }
 
@@ -201,12 +187,6 @@ export default function WriteReviewModal({
       const url = isEditing ? `/api/reviews?id=${existingReview.id}` : '/api/reviews';
       const method = isEditing ? 'PUT' : 'POST';
 
-      console.log('📤 API Request:', {
-        url,
-        method,
-        body: requestBody
-      });
-
       const response = await fetch(url, {
         method,
         headers: {
@@ -216,24 +196,18 @@ export default function WriteReviewModal({
         body: JSON.stringify(requestBody)
       });
 
-      console.log('📥 API Response:', {
-        status: response.status,
-        ok: response.ok
-      });
-
       if (response.ok) {
-        const responseData = await response.json();
-        console.log('✅ Review operation successful:', responseData);
+        await response.json();
         onReviewSubmitted?.(); // Callback to refresh reviews
         onClose();
         resetForm();
       } else {
         const errorData = await response.text();
-        console.error('❌ API Error:', response.status, errorData);
+        console.error('API Error:', response.status, errorData);
         throw new Error(`Failed to ${isEditing ? 'update' : 'submit'} review`);
       }
     } catch (error) {
-      console.error(`❌ Error ${isEditing ? 'updating' : 'submitting'} review:`, error);
+      console.error(`Error ${isEditing ? 'updating' : 'submitting'} review:`, error);
       alert(`Failed to ${isEditing ? 'update' : 'submit'} review. Please try again.`);
     } finally {
       setIsSubmitting(false);

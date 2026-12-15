@@ -69,8 +69,6 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
     const checkUserReview = async () => {
       if (!user || !track) return;
 
-      console.log('🔍 Checking user review for track:', track.id, 'user:', user.uid);
-
       try {
         const reviewsRef = collection(db, 'reviews');
         const userReviewQuery = query(
@@ -86,20 +84,13 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
             id: userReviewSnapshot.docs[0].id,
             ...reviewData
           } as Review;
-          
-          console.log('✅ Found user review:', {
-            id: userReviewData.id,
-            rating: userReviewData.rating,
-            comment: userReviewData.comment
-          });
-          
+
           setUserReview(userReviewData);
         } else {
-          console.log('❌ No user review found for this track');
           setUserReview(null);
         }
       } catch (error) {
-        console.error('❌ Error checking user review:', error);
+        console.error('Error checking user review:', error);
       }
     };
 
@@ -109,28 +100,17 @@ export default function SongModal({ isOpen, onClose, track, reviews }: SongModal
   const fetchFreshReviews = async () => {
     if (!track) return;
 
-    console.log('🔄 Fetching fresh reviews for track:', track.id);
-
     try {
       const timestamp = Date.now();
       const response = await fetch(`/api/reviews?trackId=${track.id}&_t=${timestamp}`);
       if (response.ok) {
         const freshReviews = await response.json();
-        console.log('✅ Fetched fresh reviews:', {
-          count: freshReviews.length,
-          reviews: freshReviews.map((r: Review) => ({
-            id: r.id,
-            rating: r.rating,
-            comment: r.comment,
-            username: r.username
-          }))
-        });
         setCurrentReviews(freshReviews);
       } else {
-        console.error('❌ Failed to fetch fresh reviews:', response.status);
+        console.error('Failed to fetch fresh reviews:', response.status);
       }
     } catch (error) {
-      console.error('❌ Error fetching fresh reviews:', error);
+      console.error('Error fetching fresh reviews:', error);
     }
   };
 

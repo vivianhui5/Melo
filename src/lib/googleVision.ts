@@ -46,7 +46,6 @@ class GoogleVisionService {
 
   async captionImage(imageUrl: string): Promise<GoogleVisionResult> {
     try {
-      console.log('🔍 Analyzing image with Google Vision (Enhanced):', imageUrl);
 
       // Perform comprehensive analysis
       const [
@@ -121,21 +120,10 @@ class GoogleVisionService {
         confidence: avgConfidence
       };
 
-      console.log('✅ Enhanced Google Vision analysis complete:', {
-        caption: result.caption,
-        labelsCount: result.labels.length,
-        objectsCount: result.objects.length,
-        facesCount: result.faces.length,
-        emotionsCount: result.emotions.length,
-        colorsCount: result.colors.length,
-        atmosphereCount: result.atmosphere.length,
-        confidence: Math.round(result.confidence * 100) + '%'
-      });
-
       return result;
 
     } catch (error) {
-      console.error('❌ Google Vision API error:', error);
+      console.error('Google Vision API error:', error);
       
       // Return fallback result
       return {
@@ -387,7 +375,6 @@ class GoogleVisionService {
   }
 
   async captionMultipleImages(imageUrls: string[]): Promise<{ [imageUrl: string]: GoogleVisionResult }> {
-    console.log(`🔍 Starting enhanced batch caption analysis for ${imageUrls.length} images...`);
     
     const results: { [imageUrl: string]: GoogleVisionResult } = {};
     
@@ -401,7 +388,7 @@ class GoogleVisionService {
           const result = await this.captionImage(imageUrl);
           return { imageUrl, result };
         } catch (error) {
-          console.error(`❌ Error captioning image ${imageUrl}:`, error);
+          console.error(`Error captioning image ${imageUrl}:`, error);
           return {
             imageUrl,
             result: {
@@ -428,12 +415,10 @@ class GoogleVisionService {
 
       // Add delay between batches to respect rate limits
       if (i + batchSize < imageUrls.length) {
-        console.log(`⏳ Processed ${i + batchSize}/${imageUrls.length} images, pausing...`);
         await new Promise(resolve => setTimeout(resolve, 1500)); // Increased delay for enhanced analysis
       }
     }
 
-    console.log(`✅ Completed enhanced batch caption analysis for ${imageUrls.length} images`);
     return results;
   }
 }

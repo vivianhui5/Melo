@@ -44,15 +44,11 @@ export async function POST(request: NextRequest) {
     // Check for force recaptioning parameter
     const { searchParams } = new URL(request.url);
     const forceRecaption = searchParams.get('force') === 'true';
-    
-    console.log(`🎯 Starting Google Vision caption analysis for all covers${forceRecaption ? ' (FORCE MODE)' : ''}...`);
-    
+
     // Get all covers from Firestore
     const coversRef = collection(db, 'covers');
     const snapshot = await getDocs(coversRef);
-    
-    console.log(`📸 Found ${snapshot.docs.length} covers to analyze`);
-    
+
     let processed = 0;
     let skipped = 0;
     let errors = 0;
@@ -85,8 +81,6 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    console.log(`🔍 ${forceRecaption ? 'Force recaptioning' : 'Need to caption'} ${coversToCaption.length} covers`);
-    
     // Extract image URLs
     const imageUrls = coversToCaption.map(cover => cover.imageUrl);
     
@@ -136,27 +130,18 @@ export async function POST(request: NextRequest) {
           results.push(result);
           processed++;
           
-          const status = forceRecaption ? '🔄 Force recaptioned' : '✅ Captioned';
-          console.log(`${status}: ${cover.trackName} - "${visionResult.caption}"`);
         } else {
-          console.log(`❌ Failed to caption: ${cover.trackName}`);
           errors++;
         }
         
       } catch (error) {
-        console.error(`❌ Error updating cover ${cover.id}:`, error);
+        console.error(`Error updating cover ${cover.id}:`, error);
         errors++;
       }
     }
     
     skipped = covers.length - coversToCaption.length;
-    
-    console.log(`\n📊 Caption Analysis Summary${forceRecaption ? ' (FORCE MODE)' : ''}:`);
-    console.log(`✅ Successfully ${forceRecaption ? 'recaptioned' : 'captioned'}: ${processed}`);
-    console.log(`⏭️  Skipped: ${skipped}`);
-    console.log(`❌ Errors: ${errors}`);
-    console.log(`📊 Total processed: ${processed + skipped + errors}`);
-    
+
     const message = forceRecaption 
       ? `Force recaptioned ${processed} covers using enhanced Google Vision`
       : `Successfully captioned ${processed} covers using enhanced Google Vision`;
@@ -174,7 +159,7 @@ export async function POST(request: NextRequest) {
     });
     
   } catch (error) {
-    console.error('❌ Error in caption analysis:', error);
+    console.error('Error in caption analysis:', error);
     return NextResponse.json(
       { 
         error: 'Failed to caption covers', 

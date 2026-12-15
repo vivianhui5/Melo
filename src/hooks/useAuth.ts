@@ -217,11 +217,6 @@ export function useAuth() {
           ...prev,
           user: { ...userData, uid: authState.firebaseUser!.uid }
         }));
-        console.log('🔄 User data refreshed:', {
-          username: userData.username,
-          isSpotifyConnected: userData.isSpotifyConnected,
-          hasSpotifyToken: !!userData.spotifyAccessToken
-        });
       } else {
         console.error('Failed to refresh user data:', response.status);
       }

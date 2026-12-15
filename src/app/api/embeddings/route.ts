@@ -44,15 +44,11 @@ export async function POST(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const forceRegenerate = searchParams.get('force') === 'true';
-    
-    console.log(`🔤 Starting embedding generation for all covers${forceRegenerate ? ' (FORCE MODE)' : ''}...`);
-    
+
     // Get all covers from Firestore
     const coversRef = collection(db, 'covers');
     const snapshot = await getDocs(coversRef);
-    
-    console.log(`📸 Found ${snapshot.docs.length} covers to process`);
-    
+
     let processed = 0;
     let skipped = 0;
     let errors = 0;
@@ -85,8 +81,6 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    console.log(`🔤 ${forceRegenerate ? 'Force regenerating' : 'Need to generate'} embeddings for ${coversToEmbed.length} covers`);
-    
     // Generate embeddings for all covers
     const embeddingResults = await googleEmbeddingsService.generateEmbeddingsForCovers(
       coversToEmbed.map(cover => ({
@@ -122,27 +116,18 @@ export async function POST(request: NextRequest) {
           results.push(result);
           processed++;
           
-          const status = forceRegenerate ? '🔄 Force embedded' : '✅ Embedded';
-          console.log(`${status}: ${cover.trackName} - ${embeddingResult.embedding.length} dimensions`);
         } else {
-          console.log(`❌ Failed to embed: ${cover.trackName}`);
           errors++;
         }
         
       } catch (error) {
-        console.error(`❌ Error updating cover ${cover.id}:`, error);
+        console.error(`Error updating cover ${cover.id}:`, error);
         errors++;
       }
     }
     
     skipped = covers.length - coversToEmbed.length;
-    
-    console.log(`\n📊 Embedding Generation Summary${forceRegenerate ? ' (FORCE MODE)' : ''}:`);
-    console.log(`✅ Successfully ${forceRegenerate ? 'regenerated' : 'generated'}: ${processed}`);
-    console.log(`⏭️  Skipped: ${skipped}`);
-    console.log(`❌ Errors: ${errors}`);
-    console.log(`📊 Total processed: ${processed + skipped + errors}`);
-    
+
     const message = forceRegenerate 
       ? `Force regenerated embeddings for ${processed} covers`
       : `Successfully generated embeddings for ${processed} covers`;
@@ -160,7 +145,7 @@ export async function POST(request: NextRequest) {
     });
     
   } catch (error) {
-    console.error('❌ Error in embedding generation:', error);
+    console.error('Error in embedding generation:', error);
     return NextResponse.json(
       { 
         error: 'Failed to generate embeddings', 
@@ -184,9 +169,7 @@ export async function GET(request: NextRequest) {
         { status: 400 }
       );
     }
-    
-    console.log(`🔍 Searching for covers similar to: "${query}"`);
-    
+
     // Generate embedding for the search query
     const queryEmbedding = await googleEmbeddingsService.generateEmbedding(query);
     
@@ -219,9 +202,7 @@ export async function GET(request: NextRequest) {
         message: 'No covers found with embeddings. Generate embeddings first.'
       });
     }
-    
-    console.log(`📊 Searching through ${coversWithEmbeddings.length} covers with embeddings`);
-    
+
     // Search for similar covers using pure similarity
     const similarCovers = await googleEmbeddingsService.searchSimilarCovers(
       queryEmbedding,
@@ -246,9 +227,7 @@ export async function GET(request: NextRequest) {
       };
     }).sort((a, b) => b.weightedScore - a.weightedScore) // Sort by weighted score
       .slice(0, limit); // Take top results after weighting
-    
-    console.log(`✅ Found ${weightedResults.length} weighted results (similarity + likes)`);
-    
+
     return NextResponse.json({
       query,
       results: weightedResults.map(cover => ({
@@ -269,7 +248,7 @@ export async function GET(request: NextRequest) {
     });
     
   } catch (error) {
-    console.error('❌ Error in similarity search:', error);
+    console.error('Error in similarity search:', error);
     return NextResponse.json(
       { 
         error: 'Failed to search for similar covers', 

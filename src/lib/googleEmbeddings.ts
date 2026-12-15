@@ -50,25 +50,18 @@ class GoogleEmbeddingsService {
 
   async generateEmbedding(text: string): Promise<number[]> {
     try {
-      console.log('🔤 Generating embedding for text:', text.substring(0, 100) + '...');
-      console.log('🔧 Using project ID:', this.projectId);
-      console.log('🔧 Using location:', this.location);
 
       // Get access token
-      console.log('🔑 Getting authentication client...');
       const client = await this.auth.getClient();
-      console.log('🔑 Client obtained, getting access token...');
       const accessToken = await client.getAccessToken();
 
       if (!accessToken.token) {
-        console.error('❌ Failed to get access token - token is null or undefined');
+        console.error('Failed to get access token - token is null or undefined');
         throw new Error('Failed to get access token');
       }
-      console.log('✅ Access token obtained successfully (length:', accessToken.token.length, 'chars)');
 
       // FIXED: Use the correct current text embedding model name
       const endpoint = `https://${this.location}-aiplatform.googleapis.com/v1/projects/${this.projectId}/locations/${this.location}/publishers/google/models/text-embedding-004:predict`;
-      console.log('🌐 API Endpoint:', endpoint);
 
       const requestBody = {
         instances: [
@@ -78,9 +71,7 @@ class GoogleEmbeddingsService {
           }
         ]
       };
-      console.log('📝 Request body:', JSON.stringify(requestBody, null, 2));
 
-      console.log('🚀 Making API request...');
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -90,46 +81,38 @@ class GoogleEmbeddingsService {
         body: JSON.stringify(requestBody)
       });
 
-      console.log('📡 Response status:', response.status, response.statusText);
-      console.log('📡 Response headers:', Object.fromEntries(response.headers.entries()));
-
       if (!response.ok) {
         const errorText = await response.text();
-        console.error('❌ API request failed with status:', response.status);
-        console.error('❌ Response status text:', response.statusText);
-        console.error('❌ Error response body:', errorText);
+        console.error('API request failed with status:', response.status);
+        console.error('Response status text:', response.statusText);
+        console.error('Error response body:', errorText);
         throw new Error(`API request failed: ${response.status} ${response.statusText} - ${errorText}`);
       }
 
-      console.log('✅ API request successful, parsing response...');
       const data = await response.json();
-      console.log('📄 Full API response:', JSON.stringify(data, null, 2));
       
       if (data.predictions && data.predictions.length > 0) {
         const prediction = data.predictions[0];
-        console.log('🔍 First prediction:', JSON.stringify(prediction, null, 2));
         
         const embedding = prediction.embeddings?.values || [];
         
         if (embedding.length > 0) {
-          console.log('✅ Generated embedding with', embedding.length, 'dimensions');
-          console.log('🔢 First 5 embedding values:', embedding.slice(0, 5));
           return embedding;
         } else {
-          console.error('❌ Embedding array is empty - embeddings.values:', prediction.embeddings);
+          console.error('Embedding array is empty - embeddings.values:', prediction.embeddings);
           return [];
         }
       } else {
-        console.error('❌ No predictions in response');
-        console.error('❌ Data structure:', JSON.stringify(data, null, 2));
+        console.error('No predictions in response');
+        console.error('Data structure:', JSON.stringify(data, null, 2));
         return [];
       }
     } catch (error) {
-      console.error('❌ Error generating embedding:', error);
+      console.error('Error generating embedding:', error);
       if (error instanceof Error) {
-        console.error('❌ Error name:', error.name);
-        console.error('❌ Error message:', error.message);
-        console.error('❌ Error stack:', error.stack);
+        console.error('Error name:', error.name);
+        console.error('Error message:', error.message);
+        console.error('Error stack:', error.stack);
       }
       return [];
     }
@@ -254,7 +237,6 @@ class GoogleEmbeddingsService {
       };
     }>
   ): Promise<{ [coverId: string]: EmbeddingResult }> {
-    console.log(`🔤 Generating embeddings for ${covers.length} covers...`);
     
     const results: { [coverId: string]: EmbeddingResult } = {};
     
@@ -276,7 +258,7 @@ class GoogleEmbeddingsService {
           );
           return { coverId: cover.id, embeddingResult };
         } catch (error) {
-          console.error(`❌ Error generating embedding for cover ${cover.id}:`, error);
+          console.error(`Error generating embedding for cover ${cover.id}:`, error);
           return { coverId: cover.id, embeddingResult: null };
         }
       });
@@ -291,12 +273,10 @@ class GoogleEmbeddingsService {
 
       // Add delay between batches to respect rate limits
       if (i + batchSize < covers.length) {
-        console.log(`⏳ Processed ${i + batchSize}/${covers.length} embeddings, pausing...`);
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
 
-    console.log(`✅ Generated embeddings for ${Object.keys(results).length} covers`);
     return results;
   }
 }

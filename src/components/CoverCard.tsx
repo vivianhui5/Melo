@@ -52,18 +52,16 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
   } = useGlobalSpotifyPlayer();
 
   // Add initialization state tracking
-  const [playerInitialized, setPlayerInitialized] = useState(false);
+  const [, setPlayerInitialized] = useState(false);
   const [retryAttempts, setRetryAttempts] = useState(0);
   const maxRetryAttempts = 3;
 
   // Track when player becomes ready
   useEffect(() => {
     if (isReady && !connectionError) {
-      console.log('🎵 CoverCard: Spotify player is ready');
       setPlayerInitialized(true);
       setRetryAttempts(0);
     } else if (connectionError) {
-      console.log('❌ CoverCard: Connection error detected:', connectionError);
       setPlayerInitialized(false);
     }
   }, [isReady, connectionError]);
@@ -72,10 +70,8 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
   useEffect(() => {
     if (!isReady && !connectionError && retryAttempts < maxRetryAttempts) {
       const retryDelay = (retryAttempts + 1) * 2000; // 2s, 4s, 6s delays
-      console.log(`🔄 CoverCard: Player not ready, scheduling retry ${retryAttempts + 1}/${maxRetryAttempts} in ${retryDelay}ms`);
       
       const retryTimer = setTimeout(() => {
-        console.log(`🔄 CoverCard: Retry attempt ${retryAttempts + 1}`);
         setRetryAttempts(prev => prev + 1);
       }, retryDelay);
 
@@ -98,15 +94,12 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
           });
         } else {
           // Handle 404 or other errors gracefully - don't log as error
-          console.log(`User ${cover.username} not found, using fallback author info`);
           setAuthorInfo({
             username: cover.username,
             spotifyImage: undefined
           });
         }
       } catch {
-        // Only log actual network errors, not 404s
-        console.log(`Could not fetch author info for ${cover.username}, using fallback`);
         setAuthorInfo({
           username: cover.username,
           spotifyImage: undefined
@@ -177,15 +170,7 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
         currentClip.startTime === cover.audioClip.startTime &&
         currentClip.endTime === cover.audioClip.endTime
       );
-      
-      // Debug logging for clip matching
-      console.log('🎯 Clip matching check:', {
-        trackId: cover.trackId,
-        currentClip: currentClip,
-        coverClip: cover.audioClip,
-        clipsMatch
-      });
-      
+
       return clipsMatch;
     }
 
@@ -222,21 +207,11 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
   // Enhanced playback logic
   const togglePlayback = async () => {
     if (!cover.audioClip || !userSpotifyToken) {
-      console.log('❌ CoverCard: Missing requirements:', {
-        hasAudioClip: !!cover.audioClip,
-        hasToken: !!userSpotifyToken
-      });
       return;
     }
 
     // Check if player is ready
     if (!isReady) {
-      console.log('⚠️ CoverCard: Player not ready, current state:', {
-        isReady,
-        connectionError,
-        retryAttempts,
-        playerInitialized
-      });
       
       // If we haven't exceeded retry attempts, try again
       if (retryAttempts < maxRetryAttempts) {
@@ -248,11 +223,9 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
     try {
       // If this specific cover clip is playing, pause it
       if (shouldShowPause()) {
-        console.log('⏸️ CoverCard: Pausing current clip');
         await pauseTrack();
       } else {
         // Otherwise, start playing this cover's clip
-        console.log('▶️ CoverCard: Starting playback for track:', cover.trackId);
         const startTimeMs = cover.audioClip.startTime * 1000;
         await playTrack(
           `spotify:track:${cover.trackId}`, 
@@ -264,7 +237,7 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
         );
       }
     } catch (error) {
-      console.error('❌ CoverCard: Playback error:', error);
+      console.error('CoverCard: Playback error:', error);
       // Reset retry attempts on error to allow retrying
       setRetryAttempts(0);
     }
@@ -301,18 +274,6 @@ export default function CoverCard({ cover, currentUsername, userSpotifyToken, on
     const currentSeconds = position / 1000;
     const clipProgress = (currentSeconds - cover.audioClip.startTime) / cover.audioClip.duration;
     const progressPercent = Math.max(0, Math.min(100, clipProgress * 100));
-    
-    // Debug logging (remove in production)
-    if (currentSeconds > 0) {
-      console.log('🎯 Progress calculation:', {
-        trackId: cover.trackId,
-        currentSeconds: currentSeconds.toFixed(2),
-        startTime: cover.audioClip.startTime,
-        duration: cover.audioClip.duration,
-        clipProgress: clipProgress.toFixed(3),
-        progressPercent: progressPercent.toFixed(1) + '%'
-      });
-    }
     
     return progressPercent;
   };

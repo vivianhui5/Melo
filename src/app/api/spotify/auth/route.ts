@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
 
-
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const uid = searchParams.get('uid');
@@ -22,11 +21,6 @@ export async function GET(request: NextRequest) {
   const REDIRECT_URI = process.env.NODE_ENV === 'production'
   ? process.env.SPOTIFY_REDIRECT_URI || 'https://melo-i8g9.vercel.app/api/spotify/callback'
   : `http://localhost:${port}/api/spotify/callback`;
- 
-
-
-  console.log('🎵 Auth request from:', requestUrl.host);
-  console.log('🎵 Using redirect URI:', REDIRECT_URI);
 
   const scopes = [
     'user-read-private',

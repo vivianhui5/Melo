@@ -18,11 +18,9 @@ interface SpotifyTrack {
 const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
 const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
 
-
 // Helper function to refresh Spotify token
 async function refreshSpotifyToken(refreshToken: string, uid: string): Promise<string | null> {
   try {
-    console.log('Refreshing Spotify token for top tracks...');
     const response = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
       headers: {
@@ -50,7 +48,6 @@ async function refreshSpotifyToken(refreshToken: string, uid: string): Promise<s
       ...(tokenData.refresh_token && { spotifyRefreshToken: tokenData.refresh_token })
     });
 
-    console.log('Token refreshed successfully for top tracks');
     return tokenData.access_token;
   } catch (error) {
     console.error('Error refreshing token:', error);
@@ -60,7 +57,6 @@ async function refreshSpotifyToken(refreshToken: string, uid: string): Promise<s
 
 // Helper function to make authenticated Spotify API calls with automatic token refresh and rate limit handling
 async function makeSpotifyRequest(url: string, accessToken: string, refreshToken: string, uid: string): Promise<Response | null> {
-  console.log(`Making Spotify request to: ${url}`);
   
   const maxRetries = 3;
   let retryCount = 0;
@@ -72,15 +68,11 @@ async function makeSpotifyRequest(url: string, accessToken: string, refreshToken
       }
     });
 
-    console.log(`Response status: ${response.status} (attempt ${retryCount + 1})`);
-
     // Handle rate limiting (429)
     if (response.status === 429) {
       const retryAfter = response.headers.get('Retry-After');
       const waitTime = retryAfter ? parseInt(retryAfter) * 1000 : Math.pow(2, retryCount) * 1000; // Exponential backoff
-      
-      console.log(`Rate limited. Waiting ${waitTime}ms before retry (attempt ${retryCount + 1}/${maxRetries + 1})`);
-      
+
       if (retryCount < maxRetries) {
         await new Promise(resolve => setTimeout(resolve, waitTime));
         retryCount++;
@@ -93,11 +85,9 @@ async function makeSpotifyRequest(url: string, accessToken: string, refreshToken
 
     // Handle token expiration (401)
     if (response.status === 401 && refreshToken && retryCount === 0) {
-      console.log('Access token expired for top tracks, attempting refresh...');
       const newAccessToken = await refreshSpotifyToken(refreshToken, uid);
       
       if (newAccessToken) {
-        console.log('Token refresh successful, retrying request...');
         // Update the access token for the retry
         accessToken = newAccessToken;
         retryCount++; // Increment to avoid infinite token refresh loops
@@ -143,11 +133,6 @@ export async function GET(request: NextRequest) {
     const accessToken = userData.spotifyAccessToken;
     const refreshToken = userData.spotifyRefreshToken;
 
-    console.log(`Top tracks request for user: ${uid}`);
-    console.log(`Has access token: ${!!accessToken}`);
-    console.log(`Has refresh token: ${!!refreshToken}`);
-    console.log(`Access token length: ${accessToken?.length || 0}`);
-
     if (!accessToken) {
       return NextResponse.json({ error: 'Spotify not connected' }, { status: 400 });
     }
@@ -159,11 +144,9 @@ export async function GET(request: NextRequest) {
     let usedTimeRange = '';
 
     for (const timeRange of timeRanges) {
-      console.log(`Trying time range: ${timeRange}`);
       
       // Add small delay between attempts to avoid rate limiting
       if (timeRange !== 'short_term') {
-        console.log('Adding delay to avoid rate limiting...');
         await new Promise(resolve => setTimeout(resolve, 1000));
       }
       
@@ -176,35 +159,17 @@ export async function GET(request: NextRequest) {
 
       if (topTracksResponse) {
         usedTimeRange = timeRange;
-        console.log(`Successfully got top tracks with time range: ${timeRange}`);
         break;
-      } else {
-        console.log(`Failed to get top tracks with time range: ${timeRange}`);
       }
     }
 
     if (!topTracksResponse) {
       console.error('Failed to fetch top tracks with all time ranges after token refresh attempts');
-      
-      // Let's try to get more specific error information
-      console.log('Attempting direct API call to get more error details...');
-      try {
-        const directResponse = await fetch('https://api.spotify.com/v1/me/top/tracks?limit=20&time_range=medium_term', {
-          headers: {
-            'Authorization': `Bearer ${accessToken}`
-          }
-        });
-        const errorData = await directResponse.text();
-        console.log(`Direct API call status: ${directResponse.status}, response: ${errorData}`);
-      } catch (directError) {
-        console.error('Direct API call also failed:', directError);
-      }
-      
+
       return NextResponse.json({ error: 'Failed to fetch top tracks' }, { status: 500 });
     }
 
     const topTracks = await topTracksResponse.json();
-    console.log(`Successfully fetched ${topTracks.items?.length || 0} top tracks using ${usedTimeRange} time range`);
 
     // Transform to our format
     const tracks = topTracks.items.map((track: SpotifyTrack) => ({

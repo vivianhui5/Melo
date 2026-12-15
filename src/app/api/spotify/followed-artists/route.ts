@@ -16,11 +16,9 @@ interface SpotifyArtist {
 const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
 const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
 
-
 // Helper function to refresh Spotify token
 async function refreshSpotifyToken(refreshToken: string, uid: string): Promise<string | null> {
   try {
-    console.log('Refreshing Spotify token for followed artists...');
     const response = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
       headers: {
@@ -48,7 +46,6 @@ async function refreshSpotifyToken(refreshToken: string, uid: string): Promise<s
       ...(tokenData.refresh_token && { spotifyRefreshToken: tokenData.refresh_token })
     });
 
-    console.log('Token refreshed successfully for followed artists');
     return tokenData.access_token;
   } catch (error) {
     console.error('Error refreshing token:', error);
@@ -66,7 +63,6 @@ async function makeSpotifyRequest(url: string, accessToken: string, refreshToken
 
   // If token is expired (401), try to refresh it
   if (response.status === 401 && refreshToken) {
-    console.log('Access token expired for followed artists, attempting refresh...');
     const newAccessToken = await refreshSpotifyToken(refreshToken, uid);
     
     if (newAccessToken) {
@@ -115,7 +111,6 @@ export async function GET(request: NextRequest) {
     // Paginate through all followed artists
     while (nextUrl && pageCount < 20) { // Safety limit to prevent infinite loops
       pageCount++;
-      console.log(`Fetching page ${pageCount} of followed artists...`);
       
       const followedArtistsResponse = await makeSpotifyRequest(nextUrl, accessToken, refreshToken, uid);
 
@@ -135,22 +130,16 @@ export async function GET(request: NextRequest) {
       }
 
       const followedData = await followedArtistsResponse.json();
-      const batchSize = followedData.artists.items.length;
-      console.log(`Page ${pageCount}: Got ${batchSize} artists, total so far: ${allFollowedArtists.length + batchSize}`);
-      
       allFollowedArtists.push(...followedData.artists.items);
       
       // Check if there are more pages
       nextUrl = followedData.artists.next;
-      console.log(`Next URL: ${nextUrl ? 'exists' : 'null'}`);
       
       // Small delay to avoid rate limiting
       if (nextUrl) {
         await new Promise(resolve => setTimeout(resolve, 100));
       }
     }
-
-    console.log(`Total artists collected: ${allFollowedArtists.length} across ${pageCount} pages`);
 
     // Transform to a cleaner format
     const artists = allFollowedArtists.map((artist: SpotifyArtist) => ({

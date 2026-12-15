@@ -86,7 +86,6 @@ export default function BrowsePage() {
         const currentPath = window.location.pathname;
         
         if (currentPath !== newPath && currentPath === '/browse') {
-          console.log('🔗 Link click detected, navigating away from browse, stopping playback...');
           stopAllPlayback();
         }
       }

@@ -27,12 +27,8 @@ const auth = getAuth(app);
 
 // Enable offline persistence for Firestore
 if (typeof window !== 'undefined') {
-  enableIndexedDbPersistence(db).catch((err) => {
-    if (err.code === 'failed-precondition') {
-      console.log('Persistence failed - multiple tabs');
-    } else if (err.code === 'unimplemented') {
-      console.log('Persistence not supported');
-    }
+  enableIndexedDbPersistence(db).catch(() => {
+    // Persistence is unavailable (multiple tabs open or unsupported browser); continue without it
   });
 }
 

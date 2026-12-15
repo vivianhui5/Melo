@@ -97,7 +97,6 @@ export default function UserProfile({ params }: { params: Promise<{ username: st
         const currentPath = window.location.pathname;
         
         if (currentPath !== newPath && currentPath.includes('/profile/')) {
-          console.log('🔗 Link click detected, navigating away from friend profile, stopping playback...');
           stopAllPlayback();
         }
       }

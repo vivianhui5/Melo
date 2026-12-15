@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { collection, addDoc, query, where, getDocs, deleteDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 
-
 // Get friends list or search for users
 export async function GET(request: Request) {
   try {
@@ -55,7 +54,6 @@ export async function GET(request: Request) {
       return NextResponse.json(friends);
     } else if (search) {
       // Search for users - ONLY return safe public data
-      console.log('🔍 Backend: Searching for users with query:', search);
       
       const usersRef = collection(db, 'users');
       const searchLower = search.toLowerCase();
@@ -64,13 +62,9 @@ export async function GET(request: Request) {
       const exactQuery = query(usersRef, where('username', '>=', search), where('username', '<=', search + '\uf8ff'));
       const lowerQuery = query(usersRef, where('username', '>=', searchLower), where('username', '<=', searchLower + '\uf8ff'));
       
-      console.log('🔍 Backend: Executing exact query for:', search);
       const exactSnapshot = await getDocs(exactQuery);
-      console.log('🔍 Backend: Exact query returned', exactSnapshot.docs.length, 'documents');
       
-      console.log('🔍 Backend: Executing lowercase query for:', searchLower);
       const lowerSnapshot = await getDocs(lowerQuery);
-      console.log('🔍 Backend: Lowercase query returned', lowerSnapshot.docs.length, 'documents');
       
       // Combine and deduplicate results
       const allDocs = [...exactSnapshot.docs, ...lowerSnapshot.docs];
@@ -83,7 +77,6 @@ export async function GET(request: Request) {
       
       const users = uniqueDocs.map(doc => {
         const data = doc.data();
-        console.log('🔍 Backend: Found user:', data.username);
         return {
           id: doc.id,
           uid: data.uid,
@@ -98,19 +91,6 @@ export async function GET(request: Request) {
       const searchRegex = new RegExp(search, 'i'); // case-insensitive
       const filteredUsers = users.filter(user => searchRegex.test(user.username));
 
-      console.log('🔍 Backend: Returning', filteredUsers.length, 'users after filtering');
-      
-      // If no results found, do a debug query to see all users
-      if (filteredUsers.length === 0) {
-        console.log('🔍 Backend: No results found, checking all users for debugging...');
-        const allUsersQuery = query(usersRef);
-        const allUsersSnapshot = await getDocs(allUsersQuery);
-        console.log('🔍 Backend: Total users in database:', allUsersSnapshot.docs.length);
-        allUsersSnapshot.docs.forEach(doc => {
-          console.log('🔍 Backend: User in DB:', doc.data().username);
-        });
-      }
-      
       return NextResponse.json(filteredUsers);
     }
 

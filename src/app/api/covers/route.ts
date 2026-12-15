@@ -13,11 +13,9 @@ async function processImageAnalysisBackground(coverId: string, downloadURL: stri
     const { googleVisionService } = await import('@/lib/googleVision');
     const { googleEmbeddingsService } = await import('@/lib/googleEmbeddings');
     
-    console.log('🔍 Starting background Google Vision analysis for cover:', coverId);
     const visionResult = await googleVisionService.captionImage(downloadURL);
     
     if (visionResult && visionResult.caption !== 'Unable to generate caption for this image') {
-      console.log('🔤 Generating embedding from Google Vision analysis...');
       const embeddingResult = await googleEmbeddingsService.generateEmbeddingForCover(
         visionResult.caption,
         visionResult.labels,
@@ -48,10 +46,9 @@ async function processImageAnalysisBackground(coverId: string, downloadURL: stri
         }
       });
       
-      console.log('✅ Background analysis completed for cover:', coverId);
     }
   } catch (error) {
-    console.error('❌ Background analysis failed for cover:', coverId, error);
+    console.error('Background analysis failed for cover:', coverId, error);
     // Optionally update cover with error status
     await updateDoc(doc(db, 'covers', coverId), {
       googleVisionCaption: {

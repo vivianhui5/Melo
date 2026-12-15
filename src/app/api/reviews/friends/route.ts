@@ -10,8 +10,6 @@ export async function POST(request: Request) {
       return NextResponse.json([]);
     }
 
-    console.log('🔍 Fetching reviews for friends:', friendUsernames);
-
     const reviewsRef = collection(db, 'reviews');
     const q = query(
       reviewsRef,
@@ -28,7 +26,6 @@ export async function POST(request: Request) {
       };
     });
 
-    console.log('🔍 Found', reviews.length, 'friend reviews');
     return NextResponse.json(reviews);
   } catch (error) {
     console.error('Error fetching friend reviews:', error);

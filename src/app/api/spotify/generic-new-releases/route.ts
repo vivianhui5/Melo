@@ -4,7 +4,6 @@ import { NextRequest } from 'next/server';
 const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
 const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
 
-
 interface PersonalizedTrack {
   id: string;
   trackName: string;
@@ -51,8 +50,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    console.log('🎵 Fetching generic new releases...');
-    
     // Get client credentials token
     const accessToken = await getClientCredentialsToken();
     if (!accessToken) {
@@ -75,7 +72,6 @@ export async function GET(request: NextRequest) {
     }
 
     const newReleasesData = await newReleasesResponse.json();
-    console.log(`✅ Fetched ${newReleasesData.albums.items.length} new releases`);
 
     // Transform albums to tracks format
     const tracks: PersonalizedTrack[] = [];
@@ -112,7 +108,6 @@ export async function GET(request: NextRequest) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
 
-    console.log(`✅ Processed ${tracks.length} tracks from new releases`);
     return NextResponse.json({ tracks });
 
   } catch (error) {

@@ -106,10 +106,8 @@ const getCachedData = (cacheKey: string): PersonalizedTrack[] | null => {
     if (cached) {
       const cacheItem: SpotifyCacheItem = JSON.parse(cached);
       if (isCacheValid(cacheItem)) {
-        console.log(`📦 Using cached data for ${cacheKey} (${Math.round((Date.now() - cacheItem.timestamp) / (1000 * 60 * 60))} hours old)`);
         return cacheItem.data;
       } else {
-        console.log(`⏰ Cache expired for ${cacheKey}, will fetch fresh data`);
         localStorage.removeItem(cacheKey);
       }
     }
@@ -129,7 +127,6 @@ const setCachedData = (cacheKey: string, data: PersonalizedTrack[], uid: string)
       uid
     };
     localStorage.setItem(cacheKey, JSON.stringify(cacheItem));
-    console.log(`💾 Cached ${data.length} items for ${cacheKey}`);
   } catch (error) {
     console.error('Error setting cache:', error);
   }
@@ -177,7 +174,6 @@ export default function Home() {
     
     setIsLoadingFriends(true);
     try {
-      console.log('👥 Fetching friend reviews for user:', user.username, 'UID:', user.uid);
       
       // First, get user's friends using UID (preferred method)
       const friendsRef = collection(db, 'friends');
@@ -188,27 +184,21 @@ export default function Home() {
       );
 
       const friendsSnapshot = await getDocs(friendsQuery);
-      console.log('👥 Found', friendsSnapshot.docs.length, 'friendships');
       
       const friendUsernames = friendsSnapshot.docs.map(doc => {
         const data = doc.data();
         // Find the other participant's username
         const otherUsername = data.participants?.find((p: string) => p !== user.username);
-        console.log('👥 Friend found:', otherUsername);
         return otherUsername;
       }).filter(Boolean);
 
-      console.log('👥 Total friend usernames:', friendUsernames);
-
       if (friendUsernames.length === 0) {
-        console.log('👥 No friends found, showing empty state');
         setFriendReviewsData([]);
         setIsLoadingFriends(false);
         return;
       }
 
       // Fetch reviews from friends
-      console.log('👥 Fetching reviews for friends:', friendUsernames);
       const response = await fetch('/api/reviews/friends', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -217,7 +207,6 @@ export default function Home() {
 
       if (response.ok) {
         const reviews = await response.json();
-        console.log('👥 Received', reviews.length, 'friend reviews');
         
         const getTime = (createdAt: string | { seconds: number } | undefined): number => {
           if (!createdAt) return 0;
@@ -239,10 +228,10 @@ export default function Home() {
 
         setFriendReviewsData(sortedReviews);
       } else {
-        console.error('👥 Failed to fetch friend reviews:', await response.text());
+        console.error('Failed to fetch friend reviews:', await response.text());
       }
     } catch (error) {
-      console.error('👥 Error fetching friend reviews:', error);
+      console.error('Error fetching friend reviews:', error);
     } finally {
       setIsLoadingFriends(false);
     }
@@ -258,53 +247,29 @@ export default function Home() {
   // Play/pause track function
   const handlePlayPause = async (track: SpotifyTrack | PersonalizedTrack, trackUri?: string) => {
     if (!user?.spotifyAccessToken || !deviceId) {
-      console.log('❌ Play/Pause failed: No Spotify token or device available', {
-        hasToken: !!user?.spotifyAccessToken,
-        deviceId,
-        isReady: !!deviceId
-      });
       return;
     }
 
     const uri = trackUri || ('uri' in track ? track.uri : `spotify:track:${track.id}`);
     const isCurrentTrack = (currentState as SpotifyPlayerState)?.track_window?.current_track?.id === track.id;
 
-    console.log('🎵 handlePlayPause called:', {
-      trackId: track.id,
-      trackName: 'trackName' in track ? track.trackName : track.name,
-      uri,
-      isCurrentTrack,
-      globalIsPlaying,
-      currentState: currentState ? {
-        paused: (currentState as SpotifyPlayerState).paused,
-        position: (currentState as SpotifyPlayerState).position,
-        currentTrackId: (currentState as SpotifyPlayerState).track_window?.current_track?.id
-      } : null
-    });
-
     try {
       if (isCurrentTrack && globalIsPlaying) {
         // Pause current track
-        console.log('⏸️ Attempting to pause current track...');
         await pauseTrack();
-        console.log('✅ Pause command completed');
       } else if (isCurrentTrack && !globalIsPlaying) {
         // Resume current track
-        console.log('▶️ Attempting to resume current track...');
         await resumeTrack();
-        console.log('✅ Resume command completed');
       } else {
         // Play new track - ensure uri is defined
         if (uri) {
-          console.log('🎵 Attempting to play new track:', uri);
           await playTrack(uri);
-          console.log('✅ Play command completed');
         } else {
-          console.error('❌ No URI available for track');
+          console.error('No URI available for track');
         }
       }
     } catch (error) {
-      console.error('❌ Error controlling playback:', error);
+      console.error('Error controlling playback:', error);
     }
   };
 
@@ -344,7 +309,6 @@ export default function Home() {
         const currentPath = window.location.pathname;
         
         if (currentPath !== newPath && currentPath === '/') {
-          console.log('🔗 Link click detected, navigating away from home, stopping playback...');
           stopAllPlayback();
         }
       }
@@ -357,25 +321,13 @@ export default function Home() {
     };
   }, [stopAllPlayback]);
 
-  useEffect(() => {
-    // Remove localStorage user initialization since we're using Firebase Auth
-    
-    // Remove client-side Spotify token fetching - this should be handled server-side
-    // Client-side code cannot access SPOTIFY_CLIENT_SECRET for security reasons
-  }, []);
-
-  // Remove the refreshUserData function since we're using Firebase Auth
-
   // Fetch personalized Spotify recommendations with caching
   useEffect(() => {
     const fetchSpotifyRecommendations = async () => {
       if (!user || activeTab !== 'for you') return;
 
-      console.log('🎵 Starting Spotify recommendations fetch for user:', user.username);
-      
       // If user doesn't have Spotify connected, fetch generic new releases
       if (!user.spotifyId) {
-        console.log('🎵 User not connected to Spotify, fetching generic new releases...');
         setIsLoadingSpotify(true);
         setSpotifyError(null);
         
@@ -411,7 +363,6 @@ export default function Home() {
       
       // If we have cached data for both, use it and skip API calls
       if (cachedNewReleases && cachedTopTracks) {
-        console.log('📦 Using cached data for both new releases and top tracks');
         setNewMusicTracks(cachedNewReleases);
         setOnRepeatTracks(cachedTopTracks);
         return;
@@ -423,59 +374,47 @@ export default function Home() {
       try {
         // Fetch new music recommendations if not cached
         if (!cachedNewReleases) {
-          console.log('📱 Fetching new releases from API...');
           const newMusicResponse = await fetch(`/api/spotify/new-releases?uid=${user.uid}`);
-          console.log('📱 New releases response status:', newMusicResponse.status);
           
           if (newMusicResponse.ok) {
             const newMusicData = await newMusicResponse.json();
-            console.log('📱 New releases data:', newMusicData);
             const tracks = newMusicData.tracks || [];
             setNewMusicTracks(tracks);
             // Cache the data for 24 hours
             setCachedData(newReleasesCacheKey, tracks, user.uid);
           } else {
             const errorData = await newMusicResponse.json();
-            console.log('📱 New releases error (not critical):', errorData);
             // Don't show error for new releases - just skip it
           }
         } else {
-          console.log('📦 Using cached new releases data');
           setNewMusicTracks(cachedNewReleases);
         }
 
         // Fetch top tracks if not cached
         if (!cachedTopTracks) {
-          console.log('📱 Fetching top tracks from API...');
           const topTracksResponse = await fetch(`/api/spotify/top-tracks?uid=${user.uid}`);
-          console.log('📱 Top tracks response status:', topTracksResponse.status);
           
           if (topTracksResponse.ok) {
             const topTracksData = await topTracksResponse.json();
-            console.log('📱 Top tracks data:', topTracksData);
             const tracks = topTracksData.tracks || [];
             setOnRepeatTracks(tracks);
             // Cache the data for 24 hours
             setCachedData(topTracksCacheKey, tracks, user.uid);
           } else {
             const errorData = await topTracksResponse.json();
-            console.log('📱 Top tracks error (not critical):', errorData);
             // For first-time users or connection issues, show helpful message
             if (topTracksResponse.status === 400 || errorData.error?.includes('not connected')) {
               setSpotifyError('Connect Spotify to see your personalized recommendations');
             } else if (topTracksResponse.status === 401) {
               setSpotifyError('Please reconnect your Spotify account');
-            } else {
-              // Don't show scary error messages for other issues
-              console.log('📱 Top tracks temporarily unavailable, will retry later');
             }
+            // Other errors are intentionally not shown to the user
           }
         } else {
-          console.log('📦 Using cached top tracks data');
           setOnRepeatTracks(cachedTopTracks);
         }
       } catch (error) {
-        console.error('❌ Error fetching Spotify recommendations:', error);
+        console.error('Error fetching Spotify recommendations:', error);
         // Show user-friendly message instead of technical error
         setSpotifyError('Having trouble loading your music - try refreshing');
       } finally {
@@ -504,18 +443,16 @@ export default function Home() {
     setSelectedTrack(convertedTrack);
     
     try {
-      console.log('🎵 Fetching reviews for track:', track.id, convertedTrack.title);
       const response = await fetch('/api/reviews?trackId=' + track.id);
       if (response.ok) {
         const reviews = await response.json();
-        console.log('🎵 Found', reviews.length, 'reviews for track:', convertedTrack.title);
         setTrackReviews(reviews);
       } else {
-        console.error('🎵 Failed to fetch reviews:', response.status, await response.text());
+        console.error('Failed to fetch reviews:', response.status, await response.text());
         setTrackReviews([]);
       }
     } catch (error) {
-      console.error('🎵 Error fetching reviews:', error);
+      console.error('Error fetching reviews:', error);
       setTrackReviews([]);
     }
     
@@ -601,7 +538,6 @@ export default function Home() {
       {/* Main Content */}
       <div className="max-w-6xl mx-auto px-4 pt-24 pb-16">
         {/* Header */}
-       
 
         {user && (
           <div className="mb-12">
@@ -649,7 +585,6 @@ export default function Home() {
           </button>
         </div>
 
-        
         {activeTab === 'for you' && (
           <>
             {!user.spotifyId ? (
@@ -943,7 +878,6 @@ export default function Home() {
                   </div>
                 )}
 
-               
                 {/* Fallback if no Spotify data */}
                 {newMusicTracks.length === 0 && onRepeatTracks.length === 0 && displayCovers.length === 0 && !isLoadingSpotify && (
                   <div>

@@ -398,7 +398,6 @@ function Profile() {
   const {
     playTrack, 
     pauseTrack, 
-    isReady, 
     isFullyReady, // Add this for complete readiness check
     isPlaying,
     currentState,
@@ -408,18 +407,16 @@ function Profile() {
   } = useGlobalSpotifyPlayer();
 
   // Add initialization state tracking - COPIED FROM COVERCARD
-  const [playerInitialized, setPlayerInitialized] = useState(false);
+  const [, setPlayerInitialized] = useState(false);
   const [retryAttempts, setRetryAttempts] = useState(0);
   const maxRetryAttempts = 3;
 
   // Track when player becomes ready - COPIED FROM COVERCARD
   useEffect(() => {
     if (isFullyReady && !connectionError) {
-      console.log('🎵 Profile: Spotify player is fully ready');
       setPlayerInitialized(true);
       setRetryAttempts(0);
     } else if (connectionError) {
-      console.log('❌ Profile: Connection error detected:', connectionError);
       setPlayerInitialized(false);
     }
   }, [isFullyReady, connectionError]);
@@ -428,10 +425,8 @@ function Profile() {
   useEffect(() => {
     if (!isFullyReady && !connectionError && retryAttempts < maxRetryAttempts) {
       const retryDelay = (retryAttempts + 1) * 2000; // 2s, 4s, 6s delays
-      console.log(`🔄 Profile: Player not fully ready, scheduling retry ${retryAttempts + 1}/${maxRetryAttempts} in ${retryDelay}ms`);
       
       const retryTimer = setTimeout(() => {
-        console.log(`🔄 Profile: Retry attempt ${retryAttempts + 1}`);
         setRetryAttempts(prev => prev + 1);
       }, retryDelay);
 
@@ -450,14 +445,12 @@ function Profile() {
         const currentPath = window.location.pathname;
         
         if (currentPath !== newPath && currentPath === '/profile') {
-          console.log('🔗 Link click detected, navigating away from profile, stopping playback...');
           pauseTrack();
         }
       }
     };
 
     const handleBeforeUnload = () => {
-      console.log('🔄 Page unloading, stopping playback...');
       pauseTrack();
     };
 
@@ -473,11 +466,6 @@ function Profile() {
   useEffect(() => {
     if (authUser) {
       setUser(authUser);
-      console.log('🔑 Profile page user loaded:', {
-        username: authUser.username,
-        isSpotifyConnected: authUser.isSpotifyConnected,
-        hasSpotifyToken: !!authUser.spotifyAccessToken
-      });
       // Only fetch fresh data if we don't have Spotify info or it's stale
       if (!authUser.spotifyAccessToken && !authUser.isSpotifyConnected) {
         fetchUserData(authUser.uid);
@@ -498,11 +486,6 @@ function Profile() {
       });
       if (response.ok) {
         const userData = await response.json();
-        console.log('Fetched user data with tokens:', {
-          username: userData.username,
-          hasSpotifyToken: !!userData.spotifyAccessToken
-          // SECURITY: Removed spotifyId logging to prevent sensitive data exposure
-        });
         setUser(userData);
         // Only refresh auth context if we got new Spotify data
         if (userData.spotifyAccessToken && !authUser?.spotifyAccessToken) {
@@ -520,7 +503,6 @@ function Profile() {
     if (!user || !authUser) return;
 
     try {
-      console.log('Fetching friends for user:', user.username);
       const friendsRef = collection(db, 'friends');
       const friendsQuery = query(
         friendsRef,
@@ -540,7 +522,6 @@ function Profile() {
         };
       });
 
-      console.log('Found friends:', friendsList);
       setFriends(friendsList);
     } catch (error) {
       console.error('Error fetching friends:', error);
@@ -637,24 +618,20 @@ function Profile() {
 
     setIsSearching(true);
     try {
-      console.log('🔍 Searching for users with query:', query);
       const response = await fetch(`/api/friends?search=${query}`);
-      console.log('🔍 Search response status:', response.status);
       
       if (response.ok) {
         const data = await response.json();
-        console.log('🔍 Raw search results:', data);
         
         const filteredResults = data.filter((u: User) => u.uid !== authUser?.uid);
-        console.log('🔍 Filtered search results:', filteredResults);
         
         setSearchResults(filteredResults);
       } else {
         const errorData = await response.json();
-        console.error('🔍 Search error response:', errorData);
+        console.error('Search error response:', errorData);
       }
     } catch (error) {
-      console.error('🔍 Error searching users:', error);
+      console.error('Error searching users:', error);
     } finally {
       setIsSearching(false);
     }
@@ -670,7 +647,6 @@ function Profile() {
     setFriendRequestMessage(null);
 
     try {
-      console.log('Sending friend request to:', recipientUsername);
       
       // First, get recipient's UID by querying users collection
       const usersRef = collection(db, 'users');
@@ -899,15 +875,7 @@ function Profile() {
         currentClip.startTime === audioClip.startTime &&
         currentClip.endTime === audioClip.endTime
       );
-      
-      // Debug logging for clip matching
-      console.log('🎯 Profile clip matching check:', {
-        trackId: selectedTrack?.id,
-        currentClip: currentClip,
-        audioClip: audioClip,
-        clipsMatch
-      });
-      
+
       return clipsMatch;
     }
 
@@ -923,40 +891,17 @@ function Profile() {
     const clipProgress = (currentSeconds - audioClip.startTime) / audioClip.duration;
     const progressPercent = Math.max(0, Math.min(100, clipProgress * 100));
     
-    // Debug logging (remove in production)
-    if (currentSeconds > 0) {
-      console.log('🎯 Profile progress calculation:', {
-        trackId: selectedTrack?.id,
-        currentSeconds: currentSeconds.toFixed(2),
-        startTime: audioClip.startTime,
-        duration: audioClip.duration,
-        clipProgress: clipProgress.toFixed(3),
-        progressPercent: progressPercent.toFixed(1) + '%'
-      });
-    }
-    
     return progressPercent;
   };
 
   // COPIED EXACT LOGIC FROM COVERCARD - Enhanced playback logic
   const togglePlayback = async () => {
     if (!audioClip || !user?.spotifyAccessToken) {
-      console.log('❌ Profile: Missing requirements:', {
-        hasAudioClip: !!audioClip,
-        hasToken: !!user?.spotifyAccessToken
-      });
       return;
     }
 
     // Check if player is fully ready
     if (!isFullyReady) {
-      console.log('⚠️ Profile: Player not fully ready, current state:', {
-        isReady,
-        isFullyReady,
-        connectionError,
-        retryAttempts,
-        playerInitialized
-      });
       
       // If we haven't exceeded retry attempts, try again
       if (retryAttempts < maxRetryAttempts) {
@@ -968,11 +913,9 @@ function Profile() {
     try {
       // If this specific track clip is playing, pause it
       if (shouldShowPause()) {
-        console.log('⏸️ Profile: Pausing current clip');
         await pauseTrack();
       } else {
         // Otherwise, start playing this track's clip
-        console.log('▶️ Profile: Starting playback for track:', selectedTrack?.id);
         const startTimeMs = audioClip.startTime * 1000;
         await playTrack(
           `spotify:track:${selectedTrack?.id}`, 
@@ -984,7 +927,7 @@ function Profile() {
         );
       }
     } catch (error) {
-      console.error('❌ Profile: Playback error:', error);
+      console.error('Profile: Playback error:', error);
       // Reset retry attempts on error to allow retrying
       setRetryAttempts(0);
     }
@@ -1230,7 +1173,6 @@ function Profile() {
     try {
       // Stop any playing music immediately when starting submission
       if (shouldShowPause()) {
-        console.log('🛑 Stopping playback before cover submission');
         await pauseTrack();
       }
 
@@ -1262,7 +1204,6 @@ function Profile() {
 
       resetCoverForm();
       setIsCreateCoverOpen(false);
-      console.log('✅ Cover posted successfully, modal closed');
     } catch (error) {
       console.error('Error submitting cover:', error);
       alert('Failed to submit cover. Please try again.');
@@ -1294,7 +1235,6 @@ function Profile() {
   const resetCoverForm = () => {
     // Stop any playing music
     if (shouldShowPause()) {
-      console.log('🛑 Stopping playback on cover form reset');
       pauseTrack();
     }
 
@@ -1325,7 +1265,6 @@ function Profile() {
   // Stop playback when cover modal closes
   useEffect(() => {
     if (!isCreateCoverOpen && shouldShowPause()) {
-      console.log('🛑 Modal closed, stopping playback');
       pauseTrack();
     }
     

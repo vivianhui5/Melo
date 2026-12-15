@@ -36,22 +36,16 @@ interface SpotifyPlayerProviderProps {
 export function SpotifyPlayerProvider({ children, accessToken }: SpotifyPlayerProviderProps) {
   const spotifyPlayer = useSpotifyPlayer({
     accessToken,
-    onPlayerReady: (deviceId) => {
-      console.log('Global Spotify player ready:', deviceId);
+    onPlayerReady: () => {
+      // No global action needed when the player becomes ready
     },
     onPlayerStateChange: (state) => {
       // Handle global state changes if needed
-      console.log('Global player state changed:', {
-        paused: state.paused,
-        position: state.position,
-        trackId: state.track_window?.current_track?.id
-      });
     }
   });
 
   // Function to stop all playback and clear clips
   const stopAllPlayback = async () => {
-    console.log('🛑 Stopping all playback...');
     try {
       if (spotifyPlayer.isPlaying && spotifyPlayer.player) {
         await spotifyPlayer.pauseTrack();
@@ -68,15 +62,7 @@ export function SpotifyPlayerProvider({ children, accessToken }: SpotifyPlayerPr
     if (!spotifyPlayer.player) return;
     
     try {
-      console.log('🔄 Syncing player state...');
-      const currentState = await spotifyPlayer.player.getCurrentState();
-      if (currentState) {
-        console.log('📊 Current player state:', {
-          paused: currentState.paused,
-          position: currentState.position,
-          trackId: currentState.track_window?.current_track?.id
-        });
-      }
+      await spotifyPlayer.player.getCurrentState();
     } catch (error) {
       console.error('Error syncing player state:', error);
     }

@@ -25,7 +25,6 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
   const refreshSpotifyToken = useCallback(async (uid: string, refreshToken: string, force = false) => {
     // Prevent multiple simultaneous refreshes unless forced
     if (isRefreshingToken && !force) {
-      console.log('🔄 Token refresh already in progress, skipping...');
       return null;
     }
 
@@ -37,7 +36,6 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
       const minRefreshInterval = 5 * 60 * 1000; // 5 minutes
 
       if (timeSinceRefresh < minRefreshInterval) {
-        console.log('🕐 Token refreshed recently, skipping...');
         return (authUser as User).spotifyAccessToken;
       }
     }
@@ -45,7 +43,6 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
     setIsRefreshingToken(true);
     
     try {
-      console.log('🔄 Refreshing Spotify token for UID:', uid, force ? '(forced)' : '(auto)');
       
       const response = await fetch('/api/spotify/refresh-token', {
         method: 'POST',
@@ -65,15 +62,14 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
         
         await updateUser(updatedData);
         
-        console.log('✅ Spotify token refreshed successfully');
         return data.access_token;
       } else {
         const errorText = await response.text();
-        console.error('❌ Failed to refresh Spotify token:', response.status, errorText);
+        console.error('Failed to refresh Spotify token:', response.status, errorText);
         
         // If refresh token is invalid, clear Spotify data
         if (response.status === 400) {
-          console.error('🔑 Refresh token expired - user needs to reconnect Spotify');
+          console.error('Refresh token expired - user needs to reconnect Spotify');
           await updateUser({
             spotifyAccessToken: undefined,
             spotifyRefreshToken: undefined,
@@ -84,7 +80,7 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
         return null;
       }
     } catch (error) {
-      console.error('❌ Error refreshing Spotify token:', error);
+      console.error('Error refreshing Spotify token:', error);
       return null;
     } finally {
       setIsRefreshingToken(false);
@@ -112,11 +108,9 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
 
     // Set up refresh every 45 minutes (tokens expire in 1 hour)
     refreshIntervalRef.current = setInterval(async () => {
-      console.log('⏰ Automatic token refresh triggered');
       await refreshSpotifyToken(user.uid, user.spotifyRefreshToken!);
     }, 45 * 60 * 1000);
 
-    console.log('⏰ Token auto-refresh scheduled for user:', user.username);
   }, [refreshSpotifyToken]);
 
   // Initialize and manage Spotify tokens
@@ -126,14 +120,13 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
 
       // If user has Spotify connected, validate token
       if (authUser.spotifyId && authUser.spotifyRefreshToken) {
-        console.log('🎵 User has Spotify connected, validating token...');
         const validToken = await ensureValidToken(authUser);
         
         if (validToken) {
           // Setup auto-refresh for this user
           setupTokenRefresh(authUser);
         } else {
-          console.warn('⚠️ Could not get valid Spotify token');
+          console.warn('Could not get valid Spotify token');
         }
       }
     };
