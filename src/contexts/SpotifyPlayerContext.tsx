@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, ReactNode } from 'react';
+import { createContext, useContext, ReactNode } from 'react';
 import { useSpotifyPlayer } from '@/hooks/useSpotifyPlayer';
 import { AudioClip } from '@/types';
 

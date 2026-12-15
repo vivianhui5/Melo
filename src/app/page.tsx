@@ -71,10 +71,6 @@ interface Track {
   };
 }
 
-// Remove Spotify Player interfaces since we're using the global context
-
-// Remove global window interface since it's in the hook
-
 // Cache interface for Spotify data
 interface SpotifyCacheItem {
   data: PersonalizedTrack[];
@@ -145,8 +141,7 @@ export default function Home() {
   const [onRepeatTracks, setOnRepeatTracks] = useState<PersonalizedTrack[]>([]);
   const [isLoadingSpotify, setIsLoadingSpotify] = useState(false);
   const [spotifyError, setSpotifyError] = useState<string | null>(null);
-  // Remove manual covers state - now handled by useAllCovers hook
-  
+
   // Use the cached covers hook
   const { covers } = useAllCovers();
   
@@ -236,13 +231,6 @@ export default function Home() {
       setIsLoadingFriends(false);
     }
   }, [user, activeTab]);
-
-  // Remove the old Spotify SDK initialization
-  useEffect(() => {
-    if (!user?.spotifyAccessToken) return;
-    // This useEffect is no longer needed as player is managed globally
-    // The global player context handles initialization and event listeners
-  }, [user?.spotifyAccessToken]);
 
   // Play/pause track function
   const handlePlayPause = async (track: SpotifyTrack | PersonalizedTrack, trackUri?: string) => {
@@ -520,8 +508,6 @@ export default function Home() {
       genres: ['Pop', 'Synth-pop']
     },
   ];
-
-  // Remove the manual covers fetch useEffect - now handled by useAllCovers hook
 
   if (!user) {
     return (

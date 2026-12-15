@@ -2,9 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { collection, addDoc, getDocs, query, where, orderBy, doc, deleteDoc, updateDoc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, storage } from '@/lib/firebase';
-// Remove synchronous imports to speed up compile time
-// import { googleVisionService } from '@/lib/googleVision';
-// import { googleEmbeddingsService } from '@/lib/googleEmbeddings';
 
 // Function to handle background processing asynchronously
 async function processImageAnalysisBackground(coverId: string, downloadURL: string) {

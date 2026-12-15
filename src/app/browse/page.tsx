@@ -58,7 +58,6 @@ function useMasonryLayout(items: Cover[], columnWidth: number = 280, gap: number
 
 export default function BrowsePage() {
   const { user } = useAuthContext();
-  // Remove manual covers state - now handled by useAllCovers hook
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery] = useDebounce(searchQuery, 500);

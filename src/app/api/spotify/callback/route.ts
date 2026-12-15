@@ -19,7 +19,6 @@ export async function GET(request: NextRequest) {
   ? process.env.SPOTIFY_REDIRECT_URI!
   : `http://localhost:${port}/api/spotify/callback`;
 
-  // const REDIRECT_URI = process.env.SPOTIFY_REDIRECT_URI!;
   const BASE_URL = process.env.NODE_ENV === 'production'
   ? process.env.SPOTIFY_REDIRECT_URI!.replace('/api/spotify/callback', '')
   : `http://localhost:${port}`;

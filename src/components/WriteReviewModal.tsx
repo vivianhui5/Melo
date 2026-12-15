@@ -57,14 +57,6 @@ export default function WriteReviewModal({
   const [hoveredRating, setHoveredRating] = useState(0);
   const [comment, setComment] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  // const [accessToken, setAccessToken] = useState(''); // Removed - using server-side API instead
-
-  // Get Spotify access token
-  useEffect(() => {
-    // Remove client-side Spotify token fetching - this should be handled server-side
-    // Client-side code cannot access SPOTIFY_CLIENT_SECRET for security reasons
-    // Use your API endpoints instead for Spotify search functionality
-  }, []);
 
   // Search tracks when query changes
   useEffect(() => {

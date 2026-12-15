@@ -381,7 +381,6 @@ function Profile() {
   const [debouncedTrackQuery] = useDebounce(trackSearchQuery, 500);
   const [trackSearchResults, setTrackSearchResults] = useState<SpotifyTrack[]>([]);
   const [selectedTrack, setSelectedTrack] = useState<SpotifyTrack | null>(null);
-  // const [accessToken, setAccessToken] = useState(''); // Removed - using server-side API instead
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [coverDescription, setCoverDescription] = useState('');
@@ -1274,13 +1273,6 @@ function Profile() {
       window.playbackTimeout = undefined;
     }
   }, [isCreateCoverOpen, shouldShowPause, pauseTrack]);
-
-  // Get Spotify access token for search
-  useEffect(() => {
-    // Remove client-side Spotify token fetching - this should be handled server-side
-    // Client-side code cannot access SPOTIFY_CLIENT_SECRET for security reasons
-    // Use your API endpoints instead for Spotify search functionality
-  }, []);
 
   // Search tracks when query changes
   useEffect(() => {
