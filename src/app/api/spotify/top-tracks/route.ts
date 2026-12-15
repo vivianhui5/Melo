@@ -141,7 +141,6 @@ export async function GET(request: NextRequest) {
     // Try different time ranges in case user doesn't have enough short-term data
     const timeRanges = ['short_term', 'medium_term', 'long_term'];
     let topTracksResponse = null;
-    let usedTimeRange = '';
 
     for (const timeRange of timeRanges) {
       
@@ -158,7 +157,6 @@ export async function GET(request: NextRequest) {
       );
 
       if (topTracksResponse) {
-        usedTimeRange = timeRange;
         break;
       }
     }

@@ -371,7 +371,7 @@ export default function Home() {
             // Cache the data for 24 hours
             setCachedData(newReleasesCacheKey, tracks, user.uid);
           } else {
-            const errorData = await newMusicResponse.json();
+            await newMusicResponse.json();
             // Don't show error for new releases - just skip it
           }
         } else {

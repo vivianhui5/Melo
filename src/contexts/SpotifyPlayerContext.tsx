@@ -39,7 +39,7 @@ export function SpotifyPlayerProvider({ children, accessToken }: SpotifyPlayerPr
     onPlayerReady: () => {
       // No global action needed when the player becomes ready
     },
-    onPlayerStateChange: (state) => {
+    onPlayerStateChange: () => {
       // Handle global state changes if needed
     }
   });

@@ -344,7 +344,7 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
       });
 
       // Not Ready
-      spotifyPlayer.addListener('not_ready', ({ device_id }: SpotifyDeviceEvent) => {
+      spotifyPlayer.addListener('not_ready', () => {
         setIsReady(false);
         setIsFullyReady(false);
         setIsInitializing(false);
@@ -495,7 +495,7 @@ export function useSpotifyPlayer({ accessToken, onPlayerReady, onPlayerStateChan
       console.error('Error playing track:', error);
       setCurrentClip(null);
     }
-  }, [accessToken, deviceId, isReady, isFullyReady, isPlaying, player, currentClip]);
+  }, [accessToken, deviceId, isReady, isPlaying, player, currentClip]);
 
   const pauseTrack = useCallback(async () => {
     if (!player) {
