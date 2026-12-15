@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { doc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { clearSpotifyConnection, isRevokedRefreshToken } from '@/lib/spotifyConnection';
 
 const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID;
 const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET;
@@ -27,6 +28,14 @@ export async function POST(request: NextRequest) {
     });
 
     if (!response.ok) {
+      if (await isRevokedRefreshToken(response)) {
+        // Only clear the connection if this is the token we actually stored for the user
+        const userDoc = await getDoc(doc(db, 'users', uid || username));
+        if (userDoc.exists() && userDoc.data().spotifyRefreshToken === refreshToken) {
+          await clearSpotifyConnection(uid || username);
+        }
+        return NextResponse.json({ error: 'spotify_reconnect_required' }, { status: 401 });
+      }
       const errorText = await response.text();
       console.error('Spotify token refresh failed:', response.status, errorText);
       return NextResponse.json({ error: 'Token refresh failed' }, { status: response.status });

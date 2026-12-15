@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { clearSpotifyConnection, isRevokedRefreshToken } from '@/lib/spotifyConnection';
 
 interface SpotifyTrack {
   id: string;
@@ -35,6 +36,9 @@ async function refreshSpotifyToken(refreshToken: string, uid: string): Promise<s
 
     if (!response.ok) {
       console.error('Token refresh failed:', response.status, response.statusText);
+      if (await isRevokedRefreshToken(response)) {
+        await clearSpotifyConnection(uid);
+      }
       return null;
     }
 

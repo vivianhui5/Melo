@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
 import { SpotifyPlayerProvider } from '@/contexts/SpotifyPlayerContext';
 import { useAuthContext } from './AuthProvider';
 
@@ -18,13 +18,14 @@ interface SpotifyProviderWrapperProps {
 }
 
 export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrapperProps) {
-  const { user: authUser, updateUser } = useAuthContext();
-  const [isRefreshingToken, setIsRefreshingToken] = useState(false);
+  const { user: authUser, updateUser, refreshUser } = useAuthContext();
+  // A ref, not state: toggling it must not re-create callbacks and re-run the init effect
+  const isRefreshingToken = useRef(false);
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   const refreshSpotifyToken = useCallback(async (uid: string, refreshToken: string, force = false) => {
     // Prevent multiple simultaneous refreshes unless forced
-    if (isRefreshingToken && !force) {
+    if (isRefreshingToken.current && !force) {
       return null;
     }
 
@@ -40,7 +41,7 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
       }
     }
 
-    setIsRefreshingToken(true);
+    isRefreshingToken.current = true;
     
     try {
       
@@ -67,25 +68,20 @@ export default function SpotifyProviderWrapper({ children }: SpotifyProviderWrap
         const errorText = await response.text();
         console.error('Failed to refresh Spotify token:', response.status, errorText);
         
-        // If refresh token is invalid, clear Spotify data
-        if (response.status === 400) {
-          console.error('Refresh token expired - user needs to reconnect Spotify');
-          await updateUser({
-            spotifyAccessToken: undefined,
-            spotifyRefreshToken: undefined,
-            spotifyId: undefined
-          });
+        // The server has already cleared a revoked connection; reload the user so the UI shows "Connect Spotify"
+        if (response.status === 401) {
+          await refreshUser();
         }
-        
+
         return null;
       }
     } catch (error) {
       console.error('Error refreshing Spotify token:', error);
       return null;
     } finally {
-      setIsRefreshingToken(false);
+      isRefreshingToken.current = false;
     }
-  }, [authUser, isRefreshingToken, updateUser]);
+  }, [authUser, updateUser, refreshUser]);
 
   // Ensure we have a valid token
   const ensureValidToken = useCallback(async (user: User): Promise<string | null> => {
