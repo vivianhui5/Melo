@@ -1,3 +1,5 @@
+<img src="src/app/icon.svg" width="64" alt="Melo icon">
+
 # Melo
 
 A social app for reviewing songs and albums, built around their cover art.
