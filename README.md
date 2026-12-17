@@ -12,15 +12,11 @@ Live: https://melo-i8g9.vercel.app
 - Follow friends, see their reviews, and get notifications
 - Public profile pages
 
-## Stack
 
-- Next.js 15, React 19, TypeScript, Tailwind CSS
-- Firebase Auth and Firestore
-- Spotify Web API, Google Cloud Vision, Vertex AI embeddings
-- Jest and Selenium end-to-end tests
+<img width="989" height="787" alt="image" src="https://github.com/user-attachments/assets/5fe15387-a3e4-4831-bb66-e7d82de4edfa" />
+<img width="1002" height="794" alt="image" src="https://github.com/user-attachments/assets/fbec1bcc-890f-4014-b78a-59df76f2f75a" />
+<img width="978" height="529" alt="image" src="https://github.com/user-attachments/assets/69ef735c-b184-4990-9d4a-3cfa92e209a9" />
+<img width="409" height="401" alt="image" src="https://github.com/user-attachments/assets/b662b28e-ae87-435a-b469-d9a62fae68f2" />
 
-## Run locally
 
-- `npm install`
-- Add your Firebase, Spotify and Google Cloud keys to `.env.local`
-- `npm run dev`
+
