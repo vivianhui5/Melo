@@ -2,13 +2,11 @@
 
 # Melo
 
-A social app for reviewing songs and albums, built around their cover art.
-
 Live: https://melo-i8g9.vercel.app
 
 - Browse album covers and write reviews
 - Connect Spotify to play music and get recommendations
-- Search covers by meaning, using text embeddings
+- Search songs by meaning + visual, using text + vision embeddings
 - Follow friends, see their reviews, and get notifications
 - Public profile pages
 
